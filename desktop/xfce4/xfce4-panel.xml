@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Pre-seeded xfce4-panel (4.20) configuration for the RDK X5 desktop.
+
+  Seeded (only when absent) into both:
+    /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml
+    /home/sunrise/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml
+
+  Pre-seeding the xfconf channel means the panel starts with a complete
+  layout on first boot: no empty-panel state, no "plugin could not be
+  loaded" dialog. Every plugin referenced here must be installed:
+    whiskermenu  -> xfce4-whiskermenu-plugin
+    launcher     -> xfce4-panel (built-in)
+    tasklist     -> xfce4-panel (built-in)
+    separator    -> xfce4-panel (built-in)
+    systray      -> xfce4-panel (built-in)
+    pulseaudio   -> xfce4-pulseaudio-plugin
+    clock        -> xfce4-panel (built-in)
+
+  Layout: [Whisker Menu][Terminal/Chromium/Thunar launchers][Window Buttons]
+          <flexible separator> [Status Tray][PulseAudio][Clock]
+-->
+<channel name="xfce4-panel" version="1.0">
+  <property name="panels" type="uint" value="1">
+    <property name="panel-0" type="empty">
+      <!-- p=6: top edge, numpad-style position; spans the full output. -->
+      <property name="position" type="string" value="p=6;x=0;y=0"/>
+      <property name="position-locked" type="bool" value="true"/>
+      <property name="autohide-behavior" type="uint" value="0"/>
+      <property name="length" type="uint" value="100"/>
+      <property name="size" type="uint" value="36"/>
+      <property name="plugin-ids" type="array">
+        <property type="int" value="1"/>
+        <property type="int" value="2"/>
+        <property type="int" value="3"/>
+        <property type="int" value="4"/>
+        <property type="int" value="5"/>
+        <property type="int" value="6"/>
+        <property type="int" value="7"/>
+      </property>
+    </property>
+  </property>
+  <property name="plugins" type="empty">
+    <property name="plugin-1" type="empty">
+      <property name="name" type="string" value="whiskermenu"/>
+    </property>
+    <!-- Quick launchers: terminal, Chromium (Wayland/GLES flags come from
+         /etc/chromium.d/rdk-wayland), file manager. -->
+    <property name="plugin-2" type="empty">
+      <property name="name" type="string" value="launcher"/>
+      <property name="items" type="array">
+        <property type="string" value="xfce4-terminal.desktop"/>
+        <property type="string" value="chromium.desktop"/>
+        <property type="string" value="Thunar.desktop"/>
+      </property>
+    </property>
+    <property name="plugin-3" type="empty">
+      <property name="name" type="string" value="tasklist"/>
+    </property>
+    <!-- Expanding separator pushes tray/volume/clock to the right edge. -->
+    <property name="plugin-4" type="empty">
+      <property name="name" type="string" value="separator"/>
+      <property name="expand" type="bool" value="true"/>
+    </property>
+    <!-- Status Tray: hosts StatusNotifierItems such as nm-applet in
+         indicator mode and other tray-aware apps. -->
+    <property name="plugin-5" type="empty">
+      <property name="name" type="string" value="systray"/>
+    </property>
+    <property name="plugin-6" type="empty">
+      <property name="name" type="string" value="pulseaudio"/>
+    </property>
+    <property name="plugin-7" type="empty">
+      <property name="name" type="string" value="clock"/>
+    </property>
+  </property>
+</channel>

@@ -1,0 +1,27 @@
+# greetd configuration for the RDK X5 desktop image.
+#
+# greetd owns VT1 (build-trixie-rootfs.sh masks getty@tty1.service when
+# DESKTOP=1 so the two never fight over the VT).
+#
+# Boot flow:
+#   1. greetd starts [initial_session] exactly once per boot (tracked by its
+#      runfile in /run) -> auto-login sunrise straight into the desktop.
+#   2. When that session ends (desktop exit / logout), greetd starts
+#      [default_session] instead -> tuigreet greeter on VT1; log in again
+#      with the sunrise password to return to the desktop.
+
+[terminal]
+vt = 1
+
+[general]
+source_profile = true
+
+[initial_session]
+command = "/usr/local/bin/rdk-desktop-session"
+user = "sunrise"
+
+# Debian's greetd package creates the "_greetd" system user; tuigreet is a
+# console (TUI) greeter and needs neither DRM nor input device access.
+[default_session]
+command = "tuigreet --time --remember --cmd /usr/local/bin/rdk-desktop-session"
+user = "_greetd"

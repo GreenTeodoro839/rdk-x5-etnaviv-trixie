@@ -1,0 +1,67 @@
+#!/bin/sh
+# labwc autostart for the RDK X5 desktop.
+#
+# Executed by labwc via `sh <this file>` once the compositor is up, with
+# WAYLAND_DISPLAY set and the session environment from
+# /usr/local/bin/rdk-desktop-session (RDK_DESKTOP_MODE etc.) inherited.
+
+log() { printf '[rdk-desktop] %s\n' "$*" >&2; }
+
+# ---------------------------------------------------------------------------
+# 1. Output mode
+#
+# RDK_DESKTOP_MODE  -> applied to the physical output (RDK_DESKTOP_OUTPUT)
+# RDK_HEADLESS_MODE -> applied to the labwc NOOP-fallback virtual output that
+#                      exists when no monitor is connected (or after hot-unplug)
+#
+# The headless branch is tried first: wlr-randr simply fails if NOOP-fallback
+# does not exist, and labwc never lets the fallback coexist with a real
+# output (it destroys the virtual one as soon as a physical output appears).
+# ---------------------------------------------------------------------------
+mode="${RDK_DESKTOP_MODE:-1280x720@60Hz}"
+output="${RDK_DESKTOP_OUTPUT:-HDMI-A-1}"
+headless_mode="${RDK_HEADLESS_MODE:-1280x720@60Hz}"
+
+if command -v wlr-randr >/dev/null 2>&1; then
+    if wlr-randr --output NOOP-fallback --custom-mode "$headless_mode" >/dev/null 2>&1; then
+        log "headless session: NOOP-fallback set to ${headless_mode} (no monitor connected)"
+    elif [ "$mode" = native ]; then
+        log "keeping native/preferred mode on ${output}"
+    elif wlr-randr --output "$output" --mode "$mode" >/dev/null 2>&1; then
+        log "output ${output} set to ${mode}"
+    elif wlr-randr --output "$output" --mode "${mode%%@*}" >/dev/null 2>&1; then
+        log "output ${output}: ${mode} not listed by the monitor; using ${mode%%@*}"
+    else
+        log "could not set ${mode} on ${output}; keeping the monitor preferred mode"
+    fi
+fi
+
+# ---------------------------------------------------------------------------
+# 2. Wallpaper: solid dark background, no image asset needed.
+# ---------------------------------------------------------------------------
+if command -v swaybg >/dev/null 2>&1; then
+    swaybg -o '*' -c '#222226' >/dev/null 2>&1 &
+fi
+
+# ---------------------------------------------------------------------------
+# 3. Panel, system tray, network status and the polkit authentication agent.
+# ---------------------------------------------------------------------------
+xfce4-panel >/dev/null 2>&1 &
+
+if command -v nm-applet >/dev/null 2>&1; then
+    nm-applet --indicator >/dev/null 2>&1 &
+fi
+
+# lxpolkit is a lightweight GTK polkit agent (Debian trixie dropped
+# policykit-1-gnome); it prompts for the password when privileged actions
+# need user confirmation.
+if command -v lxpolkit >/dev/null 2>&1; then
+    lxpolkit >/dev/null 2>&1 &
+fi
+
+# ---------------------------------------------------------------------------
+# 4. VNC remote desktop (also covers fully headless boots).
+# ---------------------------------------------------------------------------
+if [ "${RDK_WAYVNC:-1}" = 1 ] && command -v rdk-vnc >/dev/null 2>&1; then
+    rdk-vnc start
+fi

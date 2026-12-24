@@ -1,0 +1,158 @@
+#!/bin/bash
+# rdk-desktop-session — start the RDK X5 Wayland desktop (labwc + Xfce).
+#
+# Started by greetd:
+#   * [initial_session] auto-login (once per boot, via the greetd runfile), or
+#   * tuigreet --cmd after an interactive login (greetd's default_session)
+# both of which open a systemd-logind seat0 PAM session first.
+# Can also be run manually from a TTY (after `sudo systemctl stop greetd`).
+#
+# Responsibilities:
+#   * export the GPU/Wayland session environment (WLR_*, GDK/QT/MOZ/SDL)
+#   * pick the DRM card that actually drives the connected connector
+#     (card0/card1 probe order swaps across boots on the split
+#     etnaviv + vs-drm stack), or fall back to a headless backend when no
+#     monitor is connected so the desktop + wayvnc still come up
+#   * choose the libseat backend without breaking logind or seatd
+#   * guarantee DBUS_SESSION_BUS_ADDRESS, then exec labwc
+set -u
+
+log() { printf '[rdk-desktop-session] %s\n' "$*" >&2; }
+
+# ---------------------------------------------------------------------------
+# Runtime dir (set by pam_systemd under greetd/getty; manual fallback below)
+# ---------------------------------------------------------------------------
+if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
+    XDG_RUNTIME_DIR="/run/user/$(id -u)"
+    export XDG_RUNTIME_DIR
+    if [ ! -d "$XDG_RUNTIME_DIR" ]; then
+        mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || true
+    fi
+    chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
+fi
+
+# ---------------------------------------------------------------------------
+# Desktop defaults (overridable via /etc/default/rdk-desktop)
+# ---------------------------------------------------------------------------
+RDK_DESKTOP_MODE=1280x720@60Hz
+RDK_DESKTOP_OUTPUT=HDMI-A-1
+RDK_HEADLESS_MODE=1280x720@60Hz
+RDK_WAYVNC=1
+RDK_WAYVNC_ADDR=0.0.0.0
+RDK_WAYVNC_PORT=5900
+if [ -r /etc/default/rdk-desktop ]; then
+    # shellcheck disable=SC1091
+    . /etc/default/rdk-desktop
+fi
+export RDK_DESKTOP_MODE RDK_DESKTOP_OUTPUT RDK_HEADLESS_MODE \
+       RDK_WAYVNC RDK_WAYVNC_ADDR RDK_WAYVNC_PORT
+
+# ---------------------------------------------------------------------------
+# Static session environment
+# ---------------------------------------------------------------------------
+export XDG_SESSION_TYPE=wayland
+export XDG_CURRENT_DESKTOP=XFCE
+export WLR_RENDERER=gles2
+export GDK_BACKEND=wayland,x11
+# Semicolon-separated fallback list (native Wayland, then XWayland/X11).
+export QT_QPA_PLATFORM='wayland;xcb'
+export MOZ_ENABLE_WAYLAND=1
+export SDL_VIDEODRIVER=wayland
+# GC8000L rev 0x6214: avoid same-process TS page-table issues (see docs).
+export ETNA_MESA_DEBUG="${ETNA_MESA_DEBUG:-no_ts}"
+# labwc creates this virtual output whenever no physical output exists so
+# wayvnc always has something to capture. The NOOP- prefix lets wayvnc
+# identify it as virtual and resize it to the client's resolution.
+export LABWC_FALLBACK_OUTPUT=NOOP-fallback
+
+# ---------------------------------------------------------------------------
+# Seat handling (libseat)
+#
+# greetd/logind path: PAM opened an *active* seat0 session for us, so
+# libseat's systemd-logind backend works cleanly — leave LIBSEAT_BACKEND
+# unset and let libseat pick it.
+# Manual path (TTY/SSH without an active logind VT session): use the seatd
+# daemon instead; sunrise is a member of the seatd group and seatd.service
+# is enabled on this image.
+# ---------------------------------------------------------------------------
+if [ -n "${XDG_SESSION_ID:-}" ]; then
+    unset LIBSEAT_BACKEND
+    log "logind session detected (XDG_SESSION_ID=${XDG_SESSION_ID}); using systemd-logind seat"
+elif [ -S /run/seatd.sock ]; then
+    export LIBSEAT_BACKEND=seatd
+    log "no logind session; using seatd (/run/seatd.sock)"
+else
+    unset LIBSEAT_BACKEND
+    log "WARNING: no logind session and /run/seatd.sock missing; DRM access may fail"
+fi
+
+# ---------------------------------------------------------------------------
+# DRM vs headless backend selection
+#
+# /dev/dri/card0 and card1 can swap probe order between boots; find the card
+# whose connector is actually connected, preferring RDK_DESKTOP_OUTPUT and
+# falling back to any connected connector.
+# ---------------------------------------------------------------------------
+drm_card=""
+for pass in 1 2; do
+    for conn in /sys/class/drm/card[0-9]*-*; do
+        [ -r "$conn/status" ] || continue
+        [ "$(cat "$conn/status" 2>/dev/null)" = "connected" ] || continue
+        if [ "$pass" = 1 ]; then
+            case "${conn##*/}" in
+                *-"$RDK_DESKTOP_OUTPUT") ;;
+                *) continue ;;
+            esac
+        fi
+        card_name="${conn##*/}"       # e.g. card1-HDMI-A-1
+        drm_card="/dev/dri/${card_name%%-*}"
+        break
+    done
+    [ -n "$drm_card" ] && break
+done
+
+if [ -n "$drm_card" ]; then
+    unset WLR_BACKENDS WLR_LIBINPUT_NO_DEVICES
+    export WLR_DRM_DEVICES="$drm_card"
+    log "display backend: DRM ($WLR_DRM_DEVICES, connector preference: $RDK_DESKTOP_OUTPUT)"
+    log "desktop mode: $RDK_DESKTOP_MODE on $RDK_DESKTOP_OUTPUT (fallback: monitor preferred mode)"
+else
+    unset WLR_DRM_DEVICES
+    export WLR_BACKENDS=headless
+    export WLR_LIBINPUT_NO_DEVICES=1
+    # With WLR_BACKENDS=headless wlroots' gles2 renderer still opens a DRM
+    # render node for GPU acceleration; pin it to the etnaviv one so we
+    # never accidentally grab a render node of another driver.
+    for node in /sys/class/drm/renderD[0-9]*; do
+        [ -e "$node/device/driver" ] || continue
+        if [ "$(readlink -f "$node/device/driver" 2>/dev/null | sed 's|.*/||')" = "etnaviv" ]; then
+            export WLR_RENDER_DRM_DEVICE="/dev/dri/${node##*/}"
+            break
+        fi
+    done
+    log "no connected display found -> HEADLESS backend (GPU: ${WLR_RENDER_DRM_DEVICE:-auto-detected render node})"
+    log "virtual output NOOP-fallback at $RDK_HEADLESS_MODE"
+    if [ "$RDK_WAYVNC" = 1 ]; then
+        log "VNC will listen on ${RDK_WAYVNC_ADDR}:${RDK_WAYVNC_PORT} (seeded auth: sunrise/sunrise, change with: rdk-vnc passwd)"
+    fi
+fi
+
+# ---------------------------------------------------------------------------
+# D-Bus session bus
+#
+# dbus-user-session provides a per-user bus at $XDG_RUNTIME_DIR/bus (started
+# by the systemd user instance). Use it when present; only fall back to
+# wrapping labwc in dbus-run-session when there is nothing to attach to.
+# ---------------------------------------------------------------------------
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+    if [ -S "$XDG_RUNTIME_DIR/bus" ]; then
+        export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+        log "session bus: $XDG_RUNTIME_DIR/bus"
+    else
+        log "no user bus socket found; starting labwc under dbus-run-session"
+        exec dbus-run-session -- /usr/bin/labwc
+    fi
+fi
+
+log "starting labwc ..."
+exec /usr/bin/labwc

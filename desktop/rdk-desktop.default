@@ -1,0 +1,31 @@
+# RDK X5 desktop session defaults.
+# Sourced by /usr/local/bin/rdk-desktop-session (and exported into the labwc
+# autostart environment). Safe to edit at runtime; changes apply on next
+# session start (or immediately for rdk-vnc start).
+
+# Output mode applied to the physical HDMI output via wlr-randr at session
+# start (see desktop/labwc/autostart for the exact fallback logic):
+#   1280x720@60Hz  - verified 0-underflow under heavy WebGL load (default)
+#   1920x1080@30Hz - verified 0-underflow under heavy WebGL load
+#   1920x1080@60Hz - can underflow on dc8000Nano under heavy GPU load
+#   native         - keep the monitor's preferred mode, skip wlr-randr
+RDK_DESKTOP_MODE=1280x720@60Hz
+
+# Preferred DRM connector name. card0/card1 probe order swaps across boots on
+# the X5's split etnaviv/vs-drm stack, so the session launcher scans every
+# card for a connected connector and prefers this name when it is present.
+RDK_DESKTOP_OUTPUT=HDMI-A-1
+
+# Mode applied to the labwc virtual fallback output (NOOP-fallback) when no
+# HDMI monitor is connected at boot. wayvnc lets VNC clients that advertise a
+# different resolution resize this output on the fly.
+RDK_HEADLESS_MODE=1280x720@60Hz
+
+# Start wayvnc from the labwc autostart so the desktop is reachable over VNC
+# (including fully headless boots). rdk-vnc enable/disable toggles this line.
+RDK_WAYVNC=1
+
+# VNC listen address/port (seeded into ~/.config/wayvnc/config on first
+# rdk-vnc start; afterwards the per-user config file is authoritative).
+RDK_WAYVNC_ADDR=0.0.0.0
+RDK_WAYVNC_PORT=5900

@@ -1,12 +1,17 @@
 #!/bin/bash
 # build-trixie-rootfs.sh
-# Idempotent builder for a minimal Debian 13 (Trixie) arm64 rootfs for D-Robotics RDK X5
+# Idempotent builder for a Debian 13 (Trixie) arm64 rootfs for D-Robotics RDK X5
 # (Wayland + open-source Mesa etnaviv/kmsro + vendor 6.1.83 kernel).
 #
 # Run as root:  sudo /mnt/rdk-build/scripts/build-trixie-rootfs.sh
 #
 # Re-running is safe: debootstrap is skipped when an existing trixie rootfs is present,
 # package installation is idempotent, and all configuration files are rewritten atomically.
+#
+# DESKTOP=1 (default) additionally installs the labwc + Xfce 4.20 + wayvnc +
+# greetd desktop stack from the repo's desktop/ directory (separate ROOTFS
+# recommended: the Makefile defaults to /mnt/rdk-build/rootfs-trixie-desktop
+# when DESKTOP=1). DESKTOP=0 keeps the rootfs minimal.
 set -euo pipefail
 
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -21,6 +26,7 @@ MESA_ROOT="${MESA_ROOT:-}"
 WAVE5_FW="${WAVE5_FW:-/mnt/rdk-build/out/wave521cl_x5_codec_fw.bin}"
 WAYLAND_TOOLS="${WAYLAND_TOOLS:-$REPO_ROOT/tools/rdk-wayland}"
 BENCH_SRC="${BENCH_SRC:-$REPO_ROOT/legacy-x11-galcore/rdk-chromium-egl}"
+DESKTOP="${DESKTOP:-1}"
 DEBOOTSTRAP="/usr/sbin/debootstrap"
 
 if [ "$(id -u)" -ne 0 ]; then
@@ -606,6 +612,118 @@ chown root:root "$ROOTFS/etc/environment"
 chmod 0644 "$ROOTFS/etc/environment"
 
 # ---------------------------------------------------------------------------
+# 7c. Optional desktop stack (DESKTOP=1): labwc + Xfce 4.20 + wayvnc + greetd
+#
+# All packages are verified Debian 13 (trixie) arm64 main; none pulls in an
+# Xorg server (X11 needs are served by labwc's Xwayland dependency).
+# ---------------------------------------------------------------------------
+if [ "$DESKTOP" = 1 ]; then
+    log "DESKTOP=1: installing labwc + Xfce 4.20 + wayvnc + greetd stack ..."
+    DESKTOP_PKGS=(
+        # Wayland compositor / VNC / login manager
+        labwc wayvnc greetd tuigreet
+        # Output & session helpers (wlr-randr is also in the base graphics set)
+        wlr-randr kanshi swaybg wlrctl grim slurp wl-clipboard
+        # XWayland (GLX via the Mesa 26.3.3 overlay's libGLX_mesa.so.0)
+        xwayland
+        # VNC key/cert generation (wayvnc needs PKCS#1 RSA + self-signed TLS)
+        openssl
+        # Per-user D-Bus session (systemd user instance bus at $XDG_RUNTIME_DIR/bus)
+        dbus-user-session
+        # Xfce 4.20 core GTK3 components (Wayland-native panel via layer-shell)
+        xfce4-panel xfce4-whiskermenu-plugin xfce4-pulseaudio-plugin
+        xfce4-terminal thunar mousepad
+        # System tray network status + lightweight GTK polkit agent
+        # (policykit-1-gnome was removed from trixie; lxpolkit replaces it)
+        network-manager-applet lxpolkit
+        # Icons / cursors (Adwaita) and portals
+        adwaita-icon-theme hicolor-icon-theme
+        xdg-desktop-portal-wlr xdg-desktop-portal-gtk xdg-utils
+        # Audio (user services are enabled globally by the packages)
+        pipewire pipewire-pulse wireplumber pavucontrol
+    )
+    apt_install "${DESKTOP_PKGS[@]}"
+
+    log "Installing desktop configuration from $REPO_ROOT/desktop ..."
+    DESKTOP_SRC="$REPO_ROOT/desktop"
+
+    # --- system-wide files (root:root, always refreshed from the repo) ------
+    install -d -o root -g root -m 0755 "$ROOTFS/etc/default" \
+        "$ROOTFS/etc/chromium.d" "$ROOTFS/etc/xdg"
+    install -o root -g root -m 0644 "$DESKTOP_SRC/rdk-desktop.default" \
+        "$ROOTFS/etc/default/rdk-desktop"
+    install -D -o root -g root -m 0755 "$DESKTOP_SRC/bin/rdk-desktop-session" \
+        "$ROOTFS/usr/local/bin/rdk-desktop-session"
+    install -D -o root -g root -m 0755 "$DESKTOP_SRC/bin/rdk-vnc" \
+        "$ROOTFS/usr/local/bin/rdk-vnc"
+    install -D -o root -g root -m 0644 "$DESKTOP_SRC/wayvnc.config" \
+        "$ROOTFS/etc/xdg/rdk-desktop/wayvnc.config"
+    install -D -o root -g root -m 0644 "$DESKTOP_SRC/greetd/config.toml" \
+        "$ROOTFS/etc/greetd/config.toml"
+    install -o root -g root -m 0644 "$DESKTOP_SRC/chromium/rdk-wayland" \
+        "$ROOTFS/etc/chromium.d/rdk-wayland"
+    install -D -o root -g root -m 0644 "$DESKTOP_SRC/xfce4/xfce4-panel.xml" \
+        "$ROOTFS/etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml"
+
+    # labwc system-wide fallback config (~/.config/labwc wins when seeded)
+    install -d -o root -g root -m 0755 "$ROOTFS/etc/xdg/labwc"
+    for f in rc.xml menu.xml environment autostart; do
+        install -o root -g root -m 0644 "$DESKTOP_SRC/labwc/$f" \
+            "$ROOTFS/etc/xdg/labwc/$f"
+    done
+    # autostart is executed by labwc via `sh`; keep it executable for clarity
+    chmod 0755 "$ROOTFS/etc/xdg/labwc/autostart"
+
+    # --- per-user seeds (non-destructive: never clobber existing config) ----
+    XDG_HOME="$ROOTFS/home/sunrise/.config"
+    install -d -o "$SUNRISE_UID" -g "$SUNRISE_GID" -m 0755 \
+        "$XDG_HOME/labwc" \
+        "$XDG_HOME/xfce4/xfconf/xfce-perchannel-xml" \
+        "$XDG_HOME/gtk-3.0"
+    seed_user_file() {
+        local src="$1" dst="$2" mode="${3:-0644}"
+        if [ ! -e "$ROOTFS/$dst" ]; then
+            install -D -o "$SUNRISE_UID" -g "$SUNRISE_GID" -m "$mode" \
+                "$src" "$ROOTFS/$dst"
+            log "  seeded ~/${dst#/home/sunrise/}"
+        else
+            log "  keeping existing ~/${dst#/home/sunrise/}"
+        fi
+    }
+    seed_user_file "$DESKTOP_SRC/labwc/rc.xml"       ".config/labwc/rc.xml"
+    seed_user_file "$DESKTOP_SRC/labwc/menu.xml"     ".config/labwc/menu.xml"
+    seed_user_file "$DESKTOP_SRC/labwc/environment"  ".config/labwc/environment"
+    seed_user_file "$DESKTOP_SRC/labwc/autostart"    ".config/labwc/autostart" 0755
+    seed_user_file "$DESKTOP_SRC/xfce4/xfce4-panel.xml" \
+        ".config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml"
+    seed_user_file "$DESKTOP_SRC/xfce4/gtk-3.0-settings.ini" \
+        ".config/gtk-3.0/settings.ini"
+
+    # --- greetd owns VT1: enable it, stop getty@tty1 from fighting it ------
+    log "Enabling greetd.service and masking getty@tty1.service ..."
+    in_chroot systemctl enable greetd.service
+    in_chroot systemctl disable getty@tty1.service 2>/dev/null || true
+    rm -f "$ROOTFS/etc/systemd/system/getty.target.wants/getty@tty1.service"
+    in_chroot systemctl mask getty@tty1.service 2>/dev/null \
+        || ln -sfn /dev/null "$ROOTFS/etc/systemd/system/getty@tty1.service"
+    [ "$(readlink -f "$ROOTFS/etc/systemd/system/getty@tty1.service" 2>/dev/null)" = /dev/null ] \
+        || die "failed to mask getty@tty1.service (greetd owns VT1)"
+
+    log "Desktop binaries present in the rootfs:"
+    for bin in labwc wayvnc wayvncctl greetd tuigreet Xwayland \
+               xfce4-panel xfce4-terminal thunar mousepad pavucontrol \
+               nm-applet lxpolkit wlr-randr kanshi swaybg wlrctl grim slurp; do
+        if in_chroot bash -c "command -v $bin >/dev/null 2>&1"; then
+            printf '  present: %-16s %s\n' "$bin" "$(in_chroot bash -c "command -v $bin")"
+        else
+            printf '  MISSING: %-16s\n' "$bin"
+        fi
+    done
+else
+    log "DESKTOP=0: skipping the labwc/Xfce/wayvnc/greetd desktop stack."
+fi
+
+# ---------------------------------------------------------------------------
 # 8. Cleanup
 # ---------------------------------------------------------------------------
 log "Cleaning apt caches and build-only files ..."
@@ -623,6 +741,16 @@ for p in libegl-mesa0 libgl1-mesa-dri libgbm1 mesa-libgallium libglx-mesa0 \
     v=$(dpkg-query -W -f="\${Version}" "$p" 2>/dev/null) && printf "  %-24s %s\n" "$p" "$v" || true
 done
 '
+if [ "$DESKTOP" = 1 ]; then
+    in_chroot bash -c '
+for p in labwc wayvnc greetd tuigreet xwayland xfce4-panel \
+         xfce4-whiskermenu-plugin xfce4-pulseaudio-plugin thunar \
+         xfce4-terminal mousepad network-manager-applet lxpolkit \
+         pipewire wireplumber; do
+    v=$(dpkg-query -W -f="\${Version}" "$p" 2>/dev/null) && printf "  %-24s %s\n" "$p" "$v" || true
+done
+    '
+fi
 
 # Explicit pre-exit unmount + verification
 cleanup_mounts_now() {
@@ -645,4 +773,4 @@ fi
 log "No mounts remain under $ROOTFS."
 
 log "Rootfs size: $(du -sh "$ROOTFS" | cut -f1)"
-log "Rootfs build complete: $ROOTFS"
+log "Rootfs build complete: $ROOTFS (DESKTOP=$DESKTOP)"
