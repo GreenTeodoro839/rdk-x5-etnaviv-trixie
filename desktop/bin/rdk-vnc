@@ -2,10 +2,13 @@
 # rdk-vnc — manage the wayvnc remote-desktop server on the RDK X5.
 #
 # Usage:
-#   rdk-vnc start              ensure config/keys and start wayvnc
+#   rdk-vnc start              ensure config/keys and start wayvnc under a
+#                              detached supervisor that restarts it after HDMI
+#                              hotplug (output destroy/recreate) and exits
+#                              when the Wayland session ends
 #                              (auto-attaches to the active Wayland session,
 #                              even when invoked over SSH)
-#   rdk-vnc stop                stop the running wayvnc instance
+#   rdk-vnc stop                stop the supervisor and the running wayvnc
 #   rdk-vnc restart             stop + start
 #   rdk-vnc status              show server state, address and clients
 #   rdk-vnc passwd [USER [PASS]]
@@ -19,6 +22,13 @@
 # RSA-AES and VeNCrypt/TLS security types, so TigerVNC, RealVNC, Remmina and
 # macOS Screen Sharing clients can all connect. The RSA key (PKCS#1) and the
 # self-signed TLS certificate are generated with openssl when missing.
+#
+# Supervisor: HDMI hotplug makes labwc destroy and re-create its outputs,
+# which kills wayvnc. `start` therefore launches wayvnc through the detached
+# internal __supervise loop, which restarts wayvnc (1s backoff doubling up
+# to 5s, reset after a run stays up >= 10s) while the Wayland socket's inode
+# is unchanged, and exits by itself when the compositor session ends or
+# restarts on a new socket — so it never fights the next session's server.
 set -u
 
 log()  { printf '[rdk-vnc] %s\n' "$*" >&2; }
@@ -29,6 +39,8 @@ CONFIG_FILE="$CONFIG_DIR/config"
 SEED_FILE="/etc/xdg/rdk-desktop/wayvnc.config"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/rdk-vnc"
 PID_FILE="$STATE_DIR/wayvnc.pid"
+SUPERVISOR_PID_FILE="$STATE_DIR/supervisor.pid"
+SUPERVISOR_WL_INODE_FILE="$STATE_DIR/supervisor.wl-inode"
 LOG_FILE="$STATE_DIR/wayvnc.log"
 DEFAULTS_FILE="/etc/default/rdk-desktop"
 
@@ -108,6 +120,33 @@ wayvnc_pid() {
     return 1
 }
 
+supervisor_pid() {
+    local pid=""
+    if [ -r "$SUPERVISOR_PID_FILE" ]; then
+        pid="$(cat "$SUPERVISOR_PID_FILE" 2>/dev/null)"
+        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+            printf '%s' "$pid"
+            return 0
+        fi
+    fi
+    return 1
+}
+
+# Terminate (and wait for) a running supervisor so it cannot restart wayvnc
+# mid-shutdown; a no-op when it is not running.
+stop_supervisor() {
+    local spid _
+    if spid="$(supervisor_pid)"; then
+        kill -TERM "$spid" 2>/dev/null || true
+        for _ in $(seq 1 20); do
+            kill -0 "$spid" 2>/dev/null || break
+            sleep 0.25
+        done
+        kill -KILL "$spid" 2>/dev/null || true
+    fi
+    rm -f "$SUPERVISOR_PID_FILE" "$SUPERVISOR_WL_INODE_FILE"
+}
+
 find_wayland_display() {
     # Prefer the inherited WAYLAND_DISPLAY; otherwise scan the user runtime
     # dir so `rdk-vnc start` works over SSH too.
@@ -126,11 +165,74 @@ find_wayland_display() {
 }
 
 # ---------------------------------------------------------------------------
+# Internal supervisor: launched detached by cmd_start, never call directly.
+#
+# Restarts wayvnc when it exits because labwc destroyed and re-created its
+# output (HDMI hotplug), and exits cleanly once the watched Wayland socket
+# disappears or is replaced (compositor exit / restart on a new socket).
+# ---------------------------------------------------------------------------
+cmd_supervise() {
+    local wl_socket wl_inode cur_inode wpid rc delay
+    [ -n "${XDG_RUNTIME_DIR:-}" ] || die "supervisor: XDG_RUNTIME_DIR is not set"
+    [ -n "${WAYLAND_DISPLAY:-}" ] || die "supervisor: WAYLAND_DISPLAY is not set"
+    wl_socket="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+    wl_inode="$(stat -c '%d:%i' "$wl_socket" 2>/dev/null)" || {
+        log "supervisor: Wayland socket $wl_socket vanished; exiting"
+        exit 1
+    }
+    printf '%s\n' "$$" >"$SUPERVISOR_PID_FILE"
+    printf '%s\n' "$wl_inode" >"$SUPERVISOR_WL_INODE_FILE"
+    log "supervisor: pid $$ watching $wl_socket (inode $wl_inode)"
+    delay=1
+    while :; do
+        # Compositor session ended or restarted on a new socket: stop
+        # supervising instead of looping (or fighting a new session) forever.
+        cur_inode="$(stat -c '%d:%i' "$wl_socket" 2>/dev/null)"
+        if [ -z "$cur_inode" ] || [ "$cur_inode" != "$wl_inode" ]; then
+            log "supervisor: Wayland session ended; exiting"
+            break
+        fi
+        SECONDS=0
+        nohup wayvnc --render-cursor -C "$CONFIG_FILE" >>"$LOG_FILE" 2>&1 &
+        wpid=$!
+        printf '%s\n' "$wpid" >"$PID_FILE"
+        wait "$wpid"
+        rc=$?
+        rm -f "$PID_FILE"
+        log "supervisor: wayvnc (pid $wpid) exited with status $rc"
+        # A run that stayed up for a while earns a fresh, short backoff.
+        if [ "$SECONDS" -ge 10 ]; then
+            delay=1
+        fi
+        cur_inode="$(stat -c '%d:%i' "$wl_socket" 2>/dev/null)"
+        if [ -z "$cur_inode" ] || [ "$cur_inode" != "$wl_inode" ]; then
+            log "supervisor: Wayland session ended; exiting"
+            break
+        fi
+        log "supervisor: restarting wayvnc in ${delay}s (HDMI hotplug / output recreation)"
+        sleep "$delay"
+        if [ "$delay" -lt 5 ]; then
+            delay=$(( delay * 2 ))
+            if [ "$delay" -gt 5 ]; then
+                delay=5
+            fi
+        fi
+    done
+    rm -f "$SUPERVISOR_PID_FILE" "$SUPERVISOR_WL_INODE_FILE" "$PID_FILE"
+    log "supervisor: done"
+}
+
+# ---------------------------------------------------------------------------
 # Commands
 # ---------------------------------------------------------------------------
 cmd_start() {
+    local pid spid wpid self found wl_socket cur_inode watched_inode
     if pid="$(wayvnc_pid)"; then
-        log "already running (pid $pid)"
+        if spid="$(supervisor_pid)"; then
+            log "already running (pid $pid, supervisor $spid)"
+        else
+            log "already running (pid $pid, no supervisor; 'rdk-vnc restart' enables hotplug recovery)"
+        fi
         cmd_status
         return 0
     fi
@@ -139,41 +241,82 @@ cmd_start() {
     find_wayland_display \
         || die "no Wayland session socket found (is labwc running for this user?)"
     mkdir -p "$STATE_DIR"
-    : >"$LOG_FILE"
-    nohup wayvnc --render-cursor -C "$CONFIG_FILE" >>"$LOG_FILE" 2>&1 &
-    local pid=$!
-    printf '%s\n' "$pid" >"$PID_FILE"
 
-    # Wait until the control socket appears (wayvnc is then accepting VNC).
-    local i
-    for i in $(seq 1 20); do
-        if ! kill -0 "$pid" 2>/dev/null; then
-            rm -f "$PID_FILE"
-            log "wayvnc exited during startup; last log lines:"
+    # A supervisor left over from a previous Wayland session (same user, new
+    # compositor socket) would exit on its own — but only after we already
+    # reported success, leaving the new session without VNC. Stop it now if
+    # it watches a different socket than the current session's.
+    if spid="$(supervisor_pid)"; then
+        wl_socket="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+        cur_inode="$(stat -c '%d:%i' "$wl_socket" 2>/dev/null || true)"
+        watched_inode="$(cat "$SUPERVISOR_WL_INODE_FILE" 2>/dev/null || true)"
+        if [ -n "$cur_inode" ] && [ -n "$watched_inode" ] \
+                && [ "$cur_inode" != "$watched_inode" ]; then
+            log "stopping stale supervisor from a previous session (pid $spid)"
+            stop_supervisor
+        else
+            # Same session: the supervisor is between wayvnc restarts.
+            log "wayvnc is restarting under supervisor pid $spid"
+            cmd_status
+            return 0
+        fi
+    fi
+
+    : >"$LOG_FILE"
+    rm -f "$PID_FILE" "$SUPERVISOR_PID_FILE" "$SUPERVISOR_WL_INODE_FILE"
+
+    # Resolve $0 for the detached supervisor: when invoked via PATH, $0 is a
+    # bare name that only resolves again while PATH is unchanged.
+    self="$0"
+    case "$self" in
+        */*) ;;
+        *)
+            found="$(command -v -- "$self" 2>/dev/null || true)"
+            [ -n "$found" ] && self="$found"
+            ;;
+    esac
+    nohup "$self" __supervise >>"$LOG_FILE" 2>&1 &
+    spid=$!
+    printf '%s\n' "$spid" >"$SUPERVISOR_PID_FILE"
+
+    # Wait until the supervisor reports a live wayvnc and its control socket
+    # appears (wayvnc is then accepting VNC connections).
+    for _ in $(seq 1 40); do
+        if ! kill -0 "$spid" 2>/dev/null; then
+            log "supervisor exited during startup; last log lines:"
             tail -n 10 "$LOG_FILE" >&2 || true
+            rm -f "$SUPERVISOR_PID_FILE" "$SUPERVISOR_WL_INODE_FILE"
             return 1
         fi
-        if [ -S "$XDG_RUNTIME_DIR/wayvncctl" ]; then
-            log "wayvnc running (pid $pid)"
+        wpid="$(cat "$PID_FILE" 2>/dev/null || true)"
+        if [ -n "$wpid" ] && kill -0 "$wpid" 2>/dev/null \
+                && [ -S "$XDG_RUNTIME_DIR/wayvncctl" ]; then
+            log "wayvnc running (pid $wpid, supervisor $spid)"
             cmd_status
             return 0
         fi
         sleep 0.25
     done
-    log "wayvnc started (pid $pid) but the control socket did not appear yet; check: rdk-vnc logs"
+    log "wayvnc started but the control socket did not appear yet; check: rdk-vnc logs"
     return 0
 }
 
 cmd_stop() {
-    local pid
+    local pid spid _
+    # Stop the supervisor FIRST so it cannot restart wayvnc mid-shutdown.
+    if spid="$(supervisor_pid)"; then
+        log "stopping supervisor (pid $spid)"
+        stop_supervisor
+    else
+        rm -f "$SUPERVISOR_PID_FILE" "$SUPERVISOR_WL_INODE_FILE"
+    fi
     if ! pid="$(wayvnc_pid)"; then
         log "not running"
-        rm -f "$PID_FILE"
+        rm -f "$PID_FILE" "$SUPERVISOR_PID_FILE" "$SUPERVISOR_WL_INODE_FILE"
         return 0
     fi
     kill -TERM "$pid" 2>/dev/null || true
-    local i
-    for i in $(seq 1 20); do
+    for _ in $(seq 1 20); do
         kill -0 "$pid" 2>/dev/null || break
         sleep 0.25
     done
@@ -181,21 +324,30 @@ cmd_stop() {
         log "wayvnc did not exit on SIGTERM; sending SIGKILL"
         kill -KILL "$pid" 2>/dev/null || true
     fi
-    rm -f "$PID_FILE" "$XDG_RUNTIME_DIR/wayvncctl"
+    rm -f "$PID_FILE" "$SUPERVISOR_PID_FILE" "$SUPERVISOR_WL_INODE_FILE" \
+          "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/wayvncctl"
     log "stopped"
 }
 
 cmd_status() {
-    local addr port user
+    local addr port user pid spid
     addr="$(sed -n 's|^address=||p' "$CONFIG_FILE" 2>/dev/null | tail -n1)"
     port="$(sed -n 's|^port=||p' "$CONFIG_FILE" 2>/dev/null | tail -n1)"
     user="$(sed -n 's|^username=||p' "$CONFIG_FILE" 2>/dev/null | tail -n1)"
     if pid="$(wayvnc_pid)"; then
-        printf 'rdk-vnc: running (pid %s) -> %s:%s (auth user: %s)\n' \
-            "$pid" "${addr:-?}" "${port:-5900}" "${user:-?}"
+        if spid="$(supervisor_pid)"; then
+            printf 'rdk-vnc: running (pid %s, supervisor %s) -> %s:%s (auth user: %s)\n' \
+                "$pid" "$spid" "${addr:-?}" "${port:-5900}" "${user:-?}"
+        else
+            printf 'rdk-vnc: running (pid %s, no supervisor) -> %s:%s (auth user: %s)\n' \
+                "$pid" "${addr:-?}" "${port:-5900}" "${user:-?}"
+        fi
         if [ -S "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/wayvncctl" ]; then
             wayvncctl client-list 2>/dev/null || true
         fi
+    elif spid="$(supervisor_pid)"; then
+        printf 'rdk-vnc: wayvnc down; supervisor (pid %s) is restarting it -> %s:%s (auth user: %s)\n' \
+            "$spid" "${addr:-?}" "${port:-5900}" "${user:-?}"
     else
         printf 'rdk-vnc: not running (config: %s, listen %s:%s, auth user: %s)\n' \
             "${CONFIG_FILE}" "${addr:-?}" "${port:-5900}" "${user:-?}"
@@ -258,12 +410,13 @@ case "${1:-}" in
     stop)         shift; cmd_stop "$@" ;;
     restart)      shift; cmd_stop "$@"; cmd_start "$@" ;;
     status)       shift; cmd_status "$@" ;;
-    passwd)        shift; cmd_passwd "$@" ;;
+    passwd)       shift; cmd_passwd "$@" ;;
     enable)       set_defaults_wayvnc 1 ;;
     disable)      set_defaults_wayvnc 0 ;;
     logs)         shift; cmd_logs "$@" ;;
+    __supervise)  shift; cmd_supervise "$@" ;;
     help|-h|--help)
-        sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'
         ;;
     *)
         printf 'rdk-vnc: unknown command: %s\n' "${1:-}" >&2

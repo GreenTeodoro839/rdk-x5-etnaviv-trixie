@@ -64,12 +64,19 @@ log "Verifying Mesa 26.3.3, GLVND, and ld.so.cache ..."
 [ -f "$MNT/usr/local/lib/aarch64-linux-gnu/libgallium-26.3.3.so" ] || die "Mesa 26.3.3 libgallium missing"
 [ -f "$MNT/etc/ld.so.conf.d/00-mesa263.conf" ] || die "00-mesa263.conf missing"
 [ -f "$MNT/usr/share/glvnd/egl_vendor.d/10_mesa263.json" ] || die "10_mesa263.json missing"
-strings "$MNT/etc/ld.so.cache" | grep -q '/usr/local/lib/aarch64-linux-gnu/libgallium-26.3.3.so' || die "ld.so.cache does not include Mesa 26.3.3"
+# Buffer the strings output once and grep the buffer: `strings ... | grep -q`
+# dies with SIGPIPE (exit 141) under `set -o pipefail` as soon as
+# ld.so.cache outgrows the 64KB pipe buffer (it does once the desktop
+# stack's librsvg2-common & friends are installed).
+LD_CACHE_STRINGS="$(strings "$MNT/etc/ld.so.cache")"
+grep -Fq '/usr/local/lib/aarch64-linux-gnu/libgallium-26.3.3.so' <<<"$LD_CACHE_STRINGS" \
+    || die "ld.so.cache does not include Mesa 26.3.3"
 echo "  OK: libgallium-26.3.3.so ($(sha256sum "$MNT/usr/local/lib/aarch64-linux-gnu/libgallium-26.3.3.so" | awk '{print substr($1,1,12)}')...) + ld.so.cache"
 
 log "Verifying Mesa 26.3.3 GLX (libGLX_mesa.so.0 for XWayland GLX clients) ..."
 [ -f "$MNT/usr/local/lib/aarch64-linux-gnu/libGLX_mesa.so.0" ] || die "libGLX_mesa.so.0 missing (Mesa 26.3.3 built without -Dglx=dri?)"
-strings "$MNT/etc/ld.so.cache" | grep -q '/usr/local/lib/aarch64-linux-gnu/libGLX_mesa.so.0' || die "ld.so.cache does not include libGLX_mesa.so.0"
+grep -Fq '/usr/local/lib/aarch64-linux-gnu/libGLX_mesa.so.0' <<<"$LD_CACHE_STRINGS" \
+    || die "ld.so.cache does not include libGLX_mesa.so.0"
 echo "  OK: libGLX_mesa.so.0 present + in ld.so.cache"
 
 log "Verifying /etc/environment, modprobe blacklists, Wave5 firmware, and rdk-wayland toolkit ..."
@@ -104,13 +111,14 @@ if [ "$DESKTOP" = 1 ]; then
 
     for bin in /usr/bin/labwc /usr/bin/wayvnc /usr/bin/wayvncctl /usr/bin/Xwayland \
                /usr/bin/xfce4-panel /usr/bin/xfce4-terminal /usr/bin/thunar \
-               /usr/bin/mousepad /usr/bin/wlr-randr /usr/bin/swaybg /usr/bin/wlrctl \
+               /usr/bin/mousepad /usr/bin/wlr-randr /usr/bin/kanshi \
+               /usr/bin/swaybg /usr/bin/wlrctl \
                /usr/bin/grim /usr/bin/slurp /usr/bin/tuigreet \
                /usr/lib/systemd/system/greetd.service; do
         [ -e "$MNT$bin" ] || die "desktop binary missing: $bin"
     done
     echo "  OK: labwc, wayvnc(+ctl), Xwayland, xfce4-panel, terminal/thunar/mousepad,"
-    echo "      wlr-randr, swaybg, wlrctl, grim, slurp, tuigreet, greetd.service"
+    echo "      wlr-randr, kanshi, swaybg, wlrctl, grim, slurp, tuigreet, greetd.service"
 
     for f in bin/rdk-desktop-session bin/rdk-vnc; do
         cmp -s "$MNT/usr/local/$f" "$REPO_ROOT/desktop/$f" \
@@ -134,6 +142,17 @@ if [ "$DESKTOP" = 1 ]; then
             || die "desktop/labwc/$f mismatch (image vs repository)"
     done
     echo "  OK: /etc/xdg/labwc/{rc,menu,environment,autostart}"
+
+    # HDMI hotplug fix: kanshi re-applies RDK_DESKTOP_MODE/RDK_HEADLESS_MODE
+    # whenever an output is (re)created; both the system-wide autostart and
+    # the seeded per-user copy must wire it up.
+    grep -q kanshi "$MNT/etc/xdg/labwc/autostart" \
+        || die "/etc/xdg/labwc/autostart does not reference kanshi (HDMI hotplug mode fix missing)"
+    [ -f "$MNT/home/sunrise/.config/labwc/autostart" ] \
+        || die "/home/sunrise/.config/labwc/autostart missing"
+    grep -q kanshi "$MNT/home/sunrise/.config/labwc/autostart" \
+        || die "/home/sunrise/.config/labwc/autostart does not reference kanshi (HDMI hotplug mode fix missing)"
+    echo "  OK: kanshi wired into /etc/xdg/labwc/autostart and the seeded ~/.config/labwc/autostart"
 
     cmp -s "$MNT/etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml" \
         "$REPO_ROOT/desktop/xfce4/xfce4-panel.xml" \
@@ -160,6 +179,23 @@ if [ "$DESKTOP" = 1 ]; then
     echo "  OK: seeded xfce4-panel (whiskermenu/launchers/tasklist/systray/pulseaudio/clock),"
     echo "      labwc rc.xml + environment (NOOP-fallback), gtk-3.0 settings"
 
+    # First-boot xfce4-panel fix: every file and directory under
+    # /home/sunrise/.config (and .local, when present) must belong to the
+    # sunrise user — root-owned intermediates (e.g. ~/.config/xfce4) make
+    # xfconfd/xfce4-panel segfault on first boot.
+    SUNRISE_UIDGID="$(stat -c '%u:%g' "$MNT/home/sunrise")"
+    SUNRISE_UID="${SUNRISE_UIDGID%%:*}"
+    SUNRISE_GID="${SUNRISE_UIDGID#*:}"
+    [ "$SUNRISE_UID" -gt 0 ] \
+        || die "/home/sunrise is owned by uid:gid $SUNRISE_UIDGID (must be a real user)"
+    for d in .config .local; do
+        [ -d "$MNT/home/sunrise/$d" ] || continue
+        bad="$(find "$MNT/home/sunrise/$d" \( ! -uid "$SUNRISE_UID" -o ! -gid "$SUNRISE_GID" \) -print -quit)"
+        [ -z "$bad" ] \
+            || die "/home/sunrise/$d contains entries not owned by $SUNRISE_UIDGID (first: $bad)"
+    done
+    echo "  OK: /home/sunrise/.config (and .local when present) fully owned by uid:gid $SUNRISE_UIDGID"
+
     # greetd must own VT1: service enabled (display-manager alias) and the
     # conflicting getty@tty1 masked.
     [ -L "$MNT/etc/systemd/system/display-manager.service" ] \
@@ -178,6 +214,34 @@ if [ "$DESKTOP" = 1 ]; then
     grep -q '^enable_auth=true' "$MNT/etc/xdg/rdk-desktop/wayvnc.config" \
         || die "wayvnc seed config lacks enable_auth=true"
     echo "  OK: Chromium Wayland flags + wayvnc auth seed"
+
+    # Boot-time Wi-Fi scan fix: the polkit rule lets netdev/sudo members run
+    # NetworkManager actions without the lxpolkit password dialog.
+    [ -f "$MNT/etc/polkit-1/rules.d/50-rdk-networkmanager.rules" ] \
+        || die "/etc/polkit-1/rules.d/50-rdk-networkmanager.rules missing"
+    cmp -s "$MNT/etc/polkit-1/rules.d/50-rdk-networkmanager.rules" \
+        "$REPO_ROOT/desktop/polkit/50-rdk-networkmanager.rules" \
+        || die "polkit 50-rdk-networkmanager.rules mismatch (image vs repository)"
+    echo "  OK: /etc/polkit-1/rules.d/50-rdk-networkmanager.rules matches repository"
+
+    # GTK3 SVG icon fix: librsvg2-common provides the gdk-pixbuf SVG loader
+    # (Debian trixie names it libpixbufloader_svg.so) and registers
+    # image/svg+xml; without it panel/menu icons fail with
+    # "Unrecognized image file format".
+    SVG_LOADER=""
+    for f in "$MNT"/usr/lib/aarch64-linux-gnu/gdk-pixbuf-2.0/*/loaders/libpixbufloader*svg*.so; do
+        [ -e "$f" ] && SVG_LOADER="$f" && break
+    done
+    [ -n "$SVG_LOADER" ] \
+        || die "gdk-pixbuf SVG loader missing (librsvg2-common not installed?)"
+    LOADERS_CACHE=""
+    for f in "$MNT"/usr/lib/aarch64-linux-gnu/gdk-pixbuf-2.0/*/loaders.cache; do
+        [ -f "$f" ] && LOADERS_CACHE="$f" && break
+    done
+    [ -n "$LOADERS_CACHE" ] || die "gdk-pixbuf loaders.cache missing"
+    grep -q 'image/svg+xml' "$LOADERS_CACHE" \
+        || die "loaders.cache lacks image/svg+xml (SVG icons would fail to load)"
+    echo "  OK: SVG pixbuf loader (${SVG_LOADER#"$MNT"}) + image/svg+xml in loaders.cache"
 else
     log "DESKTOP=0 build: skipping desktop stack verification."
 fi

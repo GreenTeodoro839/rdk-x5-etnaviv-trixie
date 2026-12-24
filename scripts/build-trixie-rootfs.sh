@@ -638,6 +638,10 @@ if [ "$DESKTOP" = 1 ]; then
         network-manager-applet lxpolkit
         # Icons / cursors (Adwaita) and portals
         adwaita-icon-theme hicolor-icon-theme
+        # gdk-pixbuf SVG loader: many Xfce/GTK icons are SVG and
+        # --no-install-recommends would otherwise omit it (panel/menu icons
+        # break with "Unrecognized image file format")
+        librsvg2-common
         xdg-desktop-portal-wlr xdg-desktop-portal-gtk xdg-utils
         # Audio (user services are enabled globally by the packages)
         pipewire pipewire-pulse wireplumber pavucontrol
@@ -664,6 +668,12 @@ if [ "$DESKTOP" = 1 ]; then
         "$ROOTFS/etc/chromium.d/rdk-wayland"
     install -D -o root -g root -m 0644 "$DESKTOP_SRC/xfce4/xfce4-panel.xml" \
         "$ROOTFS/etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml"
+    # polkit rule: let netdev/sudo members run NetworkManager actions (Wi-Fi
+    # scans, ...) without the lxpolkit "System policy prevents Wi-Fi scans"
+    # password dialog popping up at boot.
+    install -D -o root -g root -m 0644 \
+        "$DESKTOP_SRC/polkit/50-rdk-networkmanager.rules" \
+        "$ROOTFS/etc/polkit-1/rules.d/50-rdk-networkmanager.rules"
 
     # labwc system-wide fallback config (~/.config/labwc wins when seeded)
     install -d -o root -g root -m 0755 "$ROOTFS/etc/xdg/labwc"
@@ -699,6 +709,16 @@ if [ "$DESKTOP" = 1 ]; then
         ".config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml"
     seed_user_file "$DESKTOP_SRC/xfce4/gtk-3.0-settings.ini" \
         ".config/gtk-3.0/settings.ini"
+
+    # `install -d`/`install -D` only chown the *leaf* directory they create,
+    # so intermediates created on the way (e.g. ~/.config/xfce4 and
+    # ~/.config/xfce4/xfconf) stay root:root. xfce4-panel's xfconfd then
+    # segfaults on first boot trying to write into root-owned dirs — fix the
+    # whole user config tree (and ~/.local when present) recursively.
+    chown -R "$SUNRISE_UID:$SUNRISE_GID" "$ROOTFS/home/sunrise/.config"
+    if [ -d "$ROOTFS/home/sunrise/.local" ]; then
+        chown -R "$SUNRISE_UID:$SUNRISE_GID" "$ROOTFS/home/sunrise/.local"
+    fi
 
     # Refresh ld.so.cache after desktop package installation so /usr/local
     # Mesa 26.3.3 (EGL + GLX) stays indexed ahead of Debian backports libs.

@@ -4,13 +4,23 @@
 # Executed by labwc via `sh <this file>` once the compositor is up, with
 # WAYLAND_DISPLAY set and the session environment from
 # /usr/local/bin/rdk-desktop-session (RDK_DESKTOP_MODE etc.) inherited.
+# Keep this file 100% POSIX `sh` — labwc runs it with /bin/sh.
 
 log() { printf '[rdk-desktop] %s\n' "$*" >&2; }
+
+# RDK_DESKTOP_MODE etc. are normally inherited from rdk-desktop-session,
+# which sourced /etc/default/rdk-desktop; re-source it here so a manual
+# re-run of this script also picks up runtime edits of that file.
+if [ -r /etc/default/rdk-desktop ]; then
+    # shellcheck disable=SC1091
+    . /etc/default/rdk-desktop
+fi
 
 # ---------------------------------------------------------------------------
 # 1. Output mode
 #
-# RDK_DESKTOP_MODE  -> applied to the physical output (RDK_DESKTOP_OUTPUT)
+# RDK_DESKTOP_MODE  -> applied to the physical output (RDK_DESKTOP_OUTPUT);
+#                      'native' keeps the monitor's preferred mode
 # RDK_HEADLESS_MODE -> applied to the labwc NOOP-fallback virtual output that
 #                      exists when no monitor is connected (or after hot-unplug)
 #
@@ -22,8 +32,64 @@ mode="${RDK_DESKTOP_MODE:-1280x720@60Hz}"
 output="${RDK_DESKTOP_OUTPUT:-HDMI-A-1}"
 headless_mode="${RDK_HEADLESS_MODE:-1280x720@60Hz}"
 
+# valid_mode <string>: accept WxH[@refresh] where W and H are positive
+# integers and the optional refresh is digits with at most one interior dot
+# plus an optional 'Hz' suffix (e.g. 1280x720, 1920x1080@30Hz, 1280x720@59.94).
+# Anything else is rejected so malformed /etc/default values can never reach
+# the generated kanshi config below or a wlr-randr command line.
+valid_mode() {
+    _vm="$1"
+    case "$_vm" in
+        *@*)
+            _vm_dims="${_vm%%@*}"
+            _vm_rate="${_vm#*@}"
+            [ -n "$_vm_rate" ] || return 1
+            ;;
+        *)  _vm_dims="$_vm"; _vm_rate="" ;;
+    esac
+    case "$_vm_dims" in
+        ''|*[!0-9x]*|x*|*x|*x*x*) return 1 ;;
+    esac
+    _vm_w="${_vm_dims%%x*}"
+    _vm_h="${_vm_dims#*x}"
+    # Recombination only matches the input when exactly one 'x' is present
+    # (rejects a bare number like "1280").
+    [ "${_vm_w}x${_vm_h}" = "$_vm_dims" ] || return 1
+    [ "$_vm_w" -gt 0 ] || return 1
+    [ "$_vm_h" -gt 0 ] || return 1
+    if [ -n "$_vm_rate" ]; then
+        case "$_vm_rate" in *Hz) _vm_rate="${_vm_rate%Hz}" ;; esac
+        case "$_vm_rate" in
+            ''|*[!0-9.]*|.*|*.|*.*.*) return 1 ;;
+        esac
+    fi
+    return 0
+}
+
+# The output name ends up in the generated kanshi config and on wlr-randr
+# command lines: allow plain connector names only (HDMI-A-1, DP-1, ...).
+case "$output" in
+    ''|-*|*[!A-Za-z0-9-]*)
+        log "invalid RDK_DESKTOP_OUTPUT '${output}'; using HDMI-A-1"
+        output=HDMI-A-1
+        ;;
+esac
+
+if [ "$mode" != native ] && ! valid_mode "$mode"; then
+    log "invalid RDK_DESKTOP_MODE '${mode}' (want WxH[@refresh] or 'native'); keeping the monitor preferred mode"
+    mode=native
+fi
+
+headless_valid=0
+if valid_mode "$headless_mode"; then
+    headless_valid=1
+else
+    log "invalid RDK_HEADLESS_MODE '${headless_mode}' (want WxH[@refresh]); leaving NOOP-fallback at its default size"
+fi
+
 if command -v wlr-randr >/dev/null 2>&1; then
-    if wlr-randr --output NOOP-fallback --custom-mode "$headless_mode" >/dev/null 2>&1; then
+    if [ "$headless_valid" = 1 ] \
+            && wlr-randr --output NOOP-fallback --custom-mode "$headless_mode" >/dev/null 2>&1; then
         log "headless session: NOOP-fallback set to ${headless_mode} (no monitor connected)"
     elif [ "$mode" = native ]; then
         log "keeping native/preferred mode on ${output}"
@@ -33,6 +99,56 @@ if command -v wlr-randr >/dev/null 2>&1; then
         log "output ${output}: ${mode} not listed by the monitor; using ${mode%%@*}"
     else
         log "could not set ${mode} on ${output}; keeping the monitor preferred mode"
+    fi
+fi
+
+# ---------------------------------------------------------------------------
+# 1b. Hotplug mode persistence (kanshi)
+#
+# HDMI hotplug destroys and re-creates the DRM output; labwc then brings it
+# back at the monitor's *preferred* mode (typically 1080p60, which underflows
+# dc8000Nano under GPU load). kanshi watches for output (re)creation and
+# re-applies the configured mode — for the physical output and for the
+# NOOP-fallback used by headless/VNC sessions. A user-provided
+# ~/.config/kanshi/config always takes precedence over the generated one.
+# ---------------------------------------------------------------------------
+if command -v kanshi >/dev/null 2>&1; then
+    kanshi_running=0
+    if command -v pgrep >/dev/null 2>&1 \
+            && pgrep -u "$(id -u)" -x kanshi >/dev/null 2>&1; then
+        kanshi_running=1
+    fi
+    if [ "$kanshi_running" = 0 ]; then
+        if [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/kanshi/config" ]; then
+            log "user kanshi config present; starting kanshi with it"
+            kanshi >/dev/null 2>&1 &
+        else
+            KANSHI_CFG="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/rdk-kanshi.config"
+            if {
+                printf '# Generated by the labwc autostart at session start - do not edit.\n'
+                printf '# Tune RDK_DESKTOP_MODE / RDK_HEADLESS_MODE in /etc/default/rdk-desktop instead.\n'
+                printf 'profile desktop {\n'
+                if [ "$mode" = native ]; then
+                    printf '    output %s enable\n' "$output"
+                else
+                    printf '    output %s enable mode %s\n' "$output" "$mode"
+                    printf '    exec wlr-randr --output %s --mode %s\n' "$output" "$mode"
+                fi
+                printf '}\n'
+                printf 'profile headless {\n'
+                if [ "$headless_valid" = 1 ]; then
+                    printf '    output NOOP-fallback enable mode --custom %s\n' "$headless_mode"
+                else
+                    printf '    output NOOP-fallback enable\n'
+                fi
+                printf '}\n'
+            } >"$KANSHI_CFG"; then
+                log "kanshi: desktop profile ${mode} on ${output}, headless NOOP-fallback ${headless_mode}"
+                kanshi -c "$KANSHI_CFG" >/dev/null 2>&1 &
+            else
+                log "could not write $KANSHI_CFG; not starting kanshi"
+            fi
+        fi
     fi
 fi
 
@@ -54,7 +170,9 @@ fi
 
 # lxpolkit is a lightweight GTK polkit agent (Debian trixie dropped
 # policykit-1-gnome); it prompts for the password when privileged actions
-# need user confirmation.
+# need user confirmation. (NetworkManager actions are pre-allowed for
+# netdev/sudo members via /etc/polkit-1/rules.d/50-rdk-networkmanager.rules,
+# so the boot-time Wi-Fi scan no longer triggers a password dialog.)
 if command -v lxpolkit >/dev/null 2>&1; then
     lxpolkit >/dev/null 2>&1 &
 fi
