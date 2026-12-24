@@ -25,7 +25,10 @@ RUN dpkg --add-architecture arm64 && \
         libglvnd-dev:arm64 libegl-dev:arm64 libgles-dev:arm64 \
         libexpat1-dev:arm64 \
         libx11-dev:arm64 libx11-xcb-dev:arm64 \
-        libxcb1-dev:arm64 libxcb-randr0-dev:arm64 libxcb-dri3-dev:arm64 \
+        libxext-dev:arm64 libxfixes-dev:arm64 libxdamage-dev:arm64 \
+        libxxf86vm-dev:arm64 libxrandr-dev:arm64 x11proto-dev \
+        libxcb1-dev:arm64 libxcb-glx0-dev:arm64 \
+        libxcb-randr0-dev:arm64 libxcb-dri3-dev:arm64 \
         libxcb-present-dev:arm64 libxcb-shm0-dev:arm64 libxcb-sync-dev:arm64 \
         libxcb-xfixes0-dev:arm64 libxshmfence-dev:arm64 \
     && apt-get install -y --no-install-recommends -t trixie-backports \
