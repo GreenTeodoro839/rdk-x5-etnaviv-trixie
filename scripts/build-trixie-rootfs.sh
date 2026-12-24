@@ -12,7 +12,7 @@ set -euo pipefail
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 ROOTFS="${ROOTFS:-/mnt/rdk-build/rootfs-trixie}"
-SCRIPT_DIR="$(cd -- "$(dirname -- "$0")" && pwd)"
+SCRIPT_DIR="$(cd -- "$(dirname -- "$(readlink -f -- "$0")")" && pwd)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 MIRROR="${MIRROR:-https://deb.debian.org/debian}"
 SEC_MIRROR="${SEC_MIRROR:-https://deb.debian.org/debian-security}"
@@ -182,7 +182,7 @@ apt_install -t trixie-backports -- \
 # 5. Wayland / graphics tools + Chromium
 # ---------------------------------------------------------------------------
 GRAPHICS_PKGS=(
-    weston cage wayland-utils mesa-utils kmscube glmark2-es2-wayland libdrm-tests
+    weston cage wlr-randr wayland-utils mesa-utils kmscube glmark2-es2-wayland libdrm-tests
     chromium fonts-dejavu-core fonts-wqy-microhei
 )
 log "Installing Wayland/graphics tools and Chromium ..."

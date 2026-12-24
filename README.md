@@ -19,9 +19,13 @@
 
 ```text
 .
+├── Makefile                     # 唯一统一构建/部署/打包/校验入口（避免手工命令与发布产物漂移）
 ├── scripts/
-│   ├── build-trixie-rootfs.sh   # 幂等构建 Debian 13 (Trixie) arm64 rootfs（支持叠加 Mesa 与 Wayland 工具）
-│   └── pack-sdcard.sh           # 生成 MBR (p1 CONFIG FAT32 + p2 rootfs ext4) 可刷写 SD 卡镜像
+│   ├── build-kernel.sh          # 从 x5-kernel 仓库构建并导出 Image/DTB/modules + BUILD_MANIFEST.txt
+│   ├── build-trixie-rootfs.sh   # 幂等构建 Debian 13 (Trixie) arm64 rootfs（含 Mesa 叠加、rdk-wayland 与 env）
+│   ├── pack-sdcard.sh           # 生成 MBR 可刷写 SD 卡镜像、内嵌 /etc/rdk-x5-build-manifest.txt 与 .sha256
+│   ├── verify-image.sh          # 只读 loop 挂载逐项校验镜像与仓库/KERNEL_OUT 逐字节一致
+│   └── deploy-board.sh          # 仅从 KERNEL_OUT 与仓库部署到开发板，不手传临时文件
 ├── mesa/
 │   ├── Dockerfile               # Debian Trixie 多架构交叉编译环境（含 wayland-protocols 1.49）
 │   ├── build-mesa.sh            # 一键交叉编译 Mesa 26.3.3 并打包 overlay 目录
@@ -47,34 +51,40 @@
 └── legacy-x11-galcore/          # 早期官方 Ubuntu 22.04 + 闭源 galcore X11 方案留档（仅参考）
 ```
 
-## 快速构建流程
+## 统一构建、部署与发布工作流（单一真源）
 
-### 1. 编译内核（`etnaviv-wayland` 分支）
+所有内核编译、Mesa 构建、rootfs 同步、开发板部署和 SD 卡镜像打包统一通过本仓库顶层 [`Makefile`](Makefile) 执行，**避免手工拼接编译命令或在仓库外手改文件导致“板上测试的版本”与“GitHub 发布的版本”漂移**。每次构建与打包都会自动把两个仓库的精确 commit SHA 与产物 SHA-256 写入镜像内的 `/etc/rdk-x5-build-manifest.txt`。
+
 ```bash
-git clone -b etnaviv-wayland https://github.com/GreenTeodoro839/x5-kernel.git
-ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- make -C x5-kernel O=kbuild \
-    hobot_x5_rdk_ubuntu_defconfig etnaviv.config
-ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- make -C x5-kernel O=kbuild -j$(nproc) Image dtbs modules
-```
-按需将 `Image`、`arch/arm64/boot/dts/hobot/x5-*.dtb` 和 `INSTALL_MOD_STRIP=1 modules_install` 产物导出到 `out/kernel/`。
+# 查看两个仓库（x5-kernel 与本仓库）的当前 git 状态与最新构建清单
+make status
 
-### 2. 交叉编译 Mesa 26.3.3
-```bash
-./mesa/build-mesa.sh ./out/mesa-26.3.3-root
+# 1. 编译并导出内核（首次或改配置时加 RECONFIG=1，自动合并 rdk_x5_etnaviv.fragment）
+make kernel
+
+# 2. 交叉编译 Mesa 26.3.3（含 vs-drm + M1 补丁）
+make mesa
+
+# 3. 同步/构建 Debian 13 (Trixie) rootfs（自动叠加 MESA_ROOT、rdk-wayland、天线服务与 /etc/environment）
+make rootfs
+
+# 4. 打包 SD 卡镜像并执行只读 loop 挂载校验
+make image && make verify-image
+
+# 一键全量构建 + 打包 + 校验（发布正式版请用 make release-all，会强制要求两个仓库工作树干净）
+make all
+make release-all
+
+# 仅从构建产物/本仓库部署到在线开发板（不手传临时 /tmp/*.ko）
+make deploy-kernel BOARD=sunrise@192.168.0.x
+make deploy-module MODULE=kernel/drivers/media/platform/chips-media/wave5/wave5.ko BOARD=sunrise@192.168.0.x
+make deploy-tools  BOARD=sunrise@192.168.0.x
 ```
 
-### 3. 构建 Debian 13 (Trixie) Rootfs 并打包 SD 卡镜像
-```bash
-sudo ROOTFS=/path/to/rootfs-trixie \
-     BOARD_REF=/path/to/board-ref \
-     MESA_ROOT=./out/mesa-26.3.3-root \
-     ./scripts/build-trixie-rootfs.sh
-
-sudo ./scripts/pack-sdcard.sh /path/to/out/kernel /path/to/rootfs-trixie ./rdk-x5-trixie-etnaviv.img
-```
 > **说明**：
+> - 路径变量均可通过 `KERNEL_SRC=... MESA_ROOT=... ROOTFS=... IMG=... MIRROR=...` 覆盖（默认对接 `/mnt/rdk-build/` 目录布局）；
 > - `BOARD_REF/firmware` 用于从官方系统复制板载 Wi-Fi/BT 闭源固件（本仓库不直接分发厂商闭源二进制固件）；
-> - `tools/rdk-wayland/run-chromium` 在 Cage 模式下依赖 `wlr-randr`（在 Debian Trixie 板上执行 `sudo apt install wlr-randr` 即可，或将其 arm64 二进制放在 `~/rdk-wayland/` 同目录）；
+> - `build-trixie-rootfs.sh` 已将 `wlr-randr` 加入基础图形包，新构 rootfs 原生自带 `/usr/bin/wlr-randr`；
 > - 系统默认在 `/etc/environment` 写入 `ETNA_MESA_DEBUG=no_ts` 以规避 Mesa GC8000L rev `0x6214` 同进程 TS 页表/花屏问题，排查时可通过 `ETNA_MESA_DEBUG=""` 临时覆盖。
 
 ## 板上启动与验收

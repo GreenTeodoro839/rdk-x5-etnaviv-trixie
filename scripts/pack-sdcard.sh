@@ -159,6 +159,30 @@ for kver in "${KVER_DIRS[@]}"; do
     log "  depmod OK: $kver"
 done
 
+# ---- embed reproducible build manifest ----
+SCRIPT_DIR="$(cd -- "$(dirname -- "$(readlink -f -- "$0")")" && pwd)"
+REPO_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
+MANIFEST_DST="$MNT/etc/rdk-x5-build-manifest.txt"
+{
+    echo "image_packed_utc=$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+    if [ -d "$REPO_ROOT/.git" ]; then
+        T_SHA="$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
+        T_DIRTY=""
+        if ! git -C "$REPO_ROOT" diff --quiet 2>/dev/null || ! git -C "$REPO_ROOT" diff --cached --quiet 2>/dev/null; then
+            T_DIRTY="-dirty"
+        fi
+        echo "image_toolkit_commit=${T_SHA}${T_DIRTY}"
+    fi
+    if [ -f "$KERNEL_OUT/BUILD_MANIFEST.txt" ]; then
+        cat "$KERNEL_OUT/BUILD_MANIFEST.txt"
+    fi
+    if [ -f "$MNT/usr/local/lib/aarch64-linux-gnu/libgallium-26.3.3.so" ]; then
+        echo "sha256_libgallium=$(sha256sum "$MNT/usr/local/lib/aarch64-linux-gnu/libgallium-26.3.3.so" | awk '{print $1}')"
+    fi
+} > "$MANIFEST_DST"
+chmod 0644 "$MANIFEST_DST"
+log "Wrote /etc/rdk-x5-build-manifest.txt"
+
 # ---- sync cleanly, unmount, detach ----
 log "Syncing and detaching loop device ..."
 sync
@@ -173,3 +197,5 @@ sync
 
 log "Image ready: $IMG"
 log "Apparent size: $(ls -lh "$IMG" | awk '{print $5}'), on-disk (sparse): $(du -h "$IMG" | cut -f1)"
+sha256sum "$IMG" > "${IMG}.sha256"
+log "SHA-256: $(cat "${IMG}.sha256")"
