@@ -1,5 +1,5 @@
 #!/bin/bash
-# Cross-build Mesa 26.3.3 (etnaviv + kmsro vs-drm + M1 TS guard) into ./mesa-26.3.3-root
+# Cross-build Mesa 26.3.3 (etnaviv + kmsro vs-drm + M1 TS guard + render-surface sync) into ./mesa-26.3.3-root
 set -euo pipefail
 MESA_DIR="$(cd -- "$(dirname -- "$0")" && pwd)"
 OUT_ROOT="${1:-$MESA_DIR/mesa-26.3.3-root}"

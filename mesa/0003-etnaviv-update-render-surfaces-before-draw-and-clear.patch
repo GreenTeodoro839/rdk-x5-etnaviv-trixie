@@ -1,0 +1,140 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: GreenTeodoro839 <zhangyiping2007@gmail.com>
+Date: Fri, 25 Dec 2026 00:39:59 +0800
+Subject: [PATCH] etnaviv: update render surfaces before draw and clear
+
+On GPUs without linear PE, a linear shared or scanout resource can use a
+tiled render shadow. Before rendering, any newer contents in the external
+base resource must be copied to that shadow. This synchronization was only
+performed by etna_set_framebuffer_state().
+
+The cso framebuffer cache can suppress etna_set_framebuffer_state() when the
+same surfaces remain bound. Meanwhile, resource_changed(), for example from
+an EGLImage/DMABUF importer used for screencopy, advances the base resource
+sequence number. The next draw or clear then marks the render shadow changed
+without synchronizing it first, making the two sequence numbers equal.
+etna_flush_resource() consequently considers the shadow up to date and skips
+the resolve to the base resource, leaving stale pixels visible. A later
+framebuffer update can also copy those stale base contents back over the
+shadow, resurrecting old frames.
+
+Update all bound color and depth/stencil render surfaces before every draw,
+and update the selected surfaces before BLT and RS clears. This synchronizes
+newer external contents before rendering advances the shadow sequence number,
+so the subsequent flush cannot mistake the shadow for an up-to-date copy.
+
+The draw updates run before shader lookup, derived-state emission and command
+stream reservation, keeping any copy fallback outside the atomic draw state
+emission.
+---
+ .../drivers/etnaviv/etnaviv_blt.c                  | 17 +++++++++++++++++
+ .../drivers/etnaviv/etnaviv_context.c              |  8 ++++++++
+ .../gallium/drivers/etnaviv/etnaviv_rs.c           | 16 ++++++++++++++++
+ .../gallium/drivers/etnaviv/etnaviv_state.c        |  2 +-
+ .../gallium/drivers/etnaviv/etnaviv_state.h        |  4 ++++
+ 5 files changed, 46 insertions(+), 1 deletion(-)
+
+diff --git a/src/gallium/drivers/etnaviv/etnaviv_blt.c b/src/gallium/drivers/etnaviv/etnaviv_blt.c
+--- a/src/gallium/drivers/etnaviv/etnaviv_blt.c
++++ b/src/gallium/drivers/etnaviv/etnaviv_blt.c
+@@ -32,6 +32,7 @@
+ #include "etnaviv_emit.h"
+ #include "etnaviv_format.h"
+ #include "etnaviv_resource.h"
++#include "etnaviv_state.h"
+ #include "etnaviv_translate.h"
+ 
+ #include "util/format/u_format.h"
+@@ -692,6 +693,22 @@
+    if (!etna_render_condition_check(pctx))
+       return;
+ 
++   if (buffers & PIPE_CLEAR_COLOR) {
++      for (int idx = 0; idx < ctx->framebuffer_s.base.nr_cbufs; ++idx) {
++         struct pipe_surface *psurf = &ctx->framebuffer_s.base.cbufs[idx];
++
++         if (!(buffers & (PIPE_CLEAR_COLOR0 << idx)))
++            continue;
++
++         if (psurf->texture)
++            etna_update_render_surface(pctx, psurf);
++      }
++   }
++
++   if ((buffers & PIPE_CLEAR_DEPTHSTENCIL) &&
++       ctx->framebuffer_s.base.zsbuf.texture != NULL)
++      etna_update_render_surface(pctx, &ctx->framebuffer_s.base.zsbuf);
++
+    etna_set_state(ctx->stream, VIVS_GL_FLUSH_CACHE, 0x00000c23);
+    etna_set_state(ctx->stream, VIVS_TS_FLUSH_CACHE, VIVS_TS_FLUSH_CACHE_FLUSH);
+ 
+diff --git a/src/gallium/drivers/etnaviv/etnaviv_context.c b/src/gallium/drivers/etnaviv/etnaviv_context.c
+--- a/src/gallium/drivers/etnaviv/etnaviv_context.c
++++ b/src/gallium/drivers/etnaviv/etnaviv_context.c
+@@ -414,6 +414,14 @@
+       return;
+    }
+ 
++   for (i = 0; i < pfb->nr_cbufs; i++) {
++      if (pfb->cbufs[i].texture)
++         etna_update_render_surface(pctx, &pfb->cbufs[i]);
++   }
++
++   if (pfb->zsbuf.texture)
++      etna_update_render_surface(pctx, &pfb->zsbuf);
++
+    if (unlikely(ctx->dirty & (ETNA_DIRTY_SHADER | ETNA_DIRTY_RASTERIZER |
+                               ETNA_DIRTY_FRAMEBUFFER | ETNA_DIRTY_SAMPLERS |
+                               ETNA_DIRTY_SAMPLER_VIEWS))) {
+diff --git a/src/gallium/drivers/etnaviv/etnaviv_rs.c b/src/gallium/drivers/etnaviv/etnaviv_rs.c
+--- a/src/gallium/drivers/etnaviv/etnaviv_rs.c
++++ b/src/gallium/drivers/etnaviv/etnaviv_rs.c
+@@ -524,6 +524,22 @@
+    if (!etna_render_condition_check(pctx))
+       return;
+ 
++   if (buffers & PIPE_CLEAR_COLOR) {
++      for (int idx = 0; idx < ctx->framebuffer_s.base.nr_cbufs; ++idx) {
++         struct pipe_surface *psurf = &ctx->framebuffer_s.base.cbufs[idx];
++
++         if (!(buffers & (PIPE_CLEAR_COLOR0 << idx)))
++            continue;
++
++         if (psurf->texture)
++            etna_update_render_surface(pctx, psurf);
++      }
++   }
++
++   if ((buffers & PIPE_CLEAR_DEPTHSTENCIL) &&
++       ctx->framebuffer_s.base.zsbuf.texture != NULL)
++      etna_update_render_surface(pctx, &ctx->framebuffer_s.base.zsbuf);
++
+    /* Flush color and depth cache before clearing anything.
+     * This is especially important when coming from another surface, as
+     * otherwise it may clear part of the old surface instead. */
+diff --git a/src/gallium/drivers/etnaviv/etnaviv_state.c b/src/gallium/drivers/etnaviv/etnaviv_state.c
+--- a/src/gallium/drivers/etnaviv/etnaviv_state.c
++++ b/src/gallium/drivers/etnaviv/etnaviv_state.c
+@@ -116,7 +116,7 @@
+    ctx->dirty |= etna_constbuf_dirty(shader);
+ }
+ 
+-static void
++void
+ etna_update_render_surface(struct pipe_context *pctx,
+                            const struct pipe_surface *surf)
+ {
+diff --git a/src/gallium/drivers/etnaviv/etnaviv_state.h b/src/gallium/drivers/etnaviv/etnaviv_state.h
+--- a/src/gallium/drivers/etnaviv/etnaviv_state.h
++++ b/src/gallium/drivers/etnaviv/etnaviv_state.h
+@@ -62,6 +62,10 @@
+    return count <= 1;
+ }
+ 
++void
++etna_update_render_surface(struct pipe_context *pctx,
++                           const struct pipe_surface *surf);
++
+ bool
+ etna_state_update(struct etna_context *ctx);
+ 

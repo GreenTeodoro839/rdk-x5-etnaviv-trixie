@@ -63,11 +63,13 @@ RUN cd /tmp && \
 ADD mesa-26.3.3.tar.xz /src/
 COPY 0001-dril-add-vs-drm-display-driver.patch /src/
 COPY 0002-etnaviv-guard-ts-compress-with-ts-valid.patch /src/
+COPY 0003-etnaviv-update-render-surfaces-before-draw-and-clear.patch /src/
 COPY aarch64-cross.ini /src/
 
 RUN cd /src/mesa-26.3.3 && \
     patch -p1 --forward < /src/0001-dril-add-vs-drm-display-driver.patch && \
     patch -p1 --forward < /src/0002-etnaviv-guard-ts-compress-with-ts-valid.patch && \
+    patch -p1 --forward < /src/0003-etnaviv-update-render-surfaces-before-draw-and-clear.patch && \
     echo "mesa 26.3.3 source prepared"
 
 WORKDIR /src/mesa-26.3.3
