@@ -1,0 +1,96 @@
+#!/bin/bash
+# Run from a VT or SSH as sunrise. sudo is used only to inspect DRM and kernel logs.
+set -euo pipefail
+here=$(cd -- "$(dirname -- "$0")" && pwd)
+export RDK_MODE=${RDK_MODE:-1280x720@60Hz}
+output=${RDK_OUTPUT:-HDMI-A-1}
+for connector in /sys/class/drm/card[0-9]*-"$output"; do
+    if [[ -f $connector/status && $(cat "$connector/status") == connected ]]; then
+        card=${connector##*/card}
+        card=${card%%-*}
+        break
+    fi
+done
+state=/sys/kernel/debug/dri/${card:?No connected display}/state
+underflow_sum() { awk -F'Underflow cnt=' '/Underflow cnt=/{s+=$2} END{print s+0}'; }
+before_underflow=$(sudo cat "$state" | underflow_sum)
+dir=$(mktemp -d)
+pid=
+cleanup() {
+    if [[ -n ${pid:-} ]]; then
+        kill -TERM "$pid" 2>/dev/null || true
+    fi
+    pkill -TERM -f "chromium.*--user-data-dir=$dir/profile" 2>/dev/null || true
+    if [[ ${RDK_KEEP_LOGS:-0} == 1 ]]; then
+        echo "kept logs: $dir" >&2
+    else
+        rm -rf -- "$dir"
+    fi
+}
+trap cleanup EXIT INT TERM
+export RDK_PROFILE=$dir/profile
+args=(--enable-logging=stderr --disable-sync --disable-background-networking --disable-component-update)
+test_name=${1:-heavy}
+case $test_name in
+    bands) duration=10; args+=(--kiosk "file://$here/bands.html");;
+    heavy|light)
+        duration=${2:-20}
+        [[ $duration =~ ^[1-9][0-9]{0,2}$ && $duration -ge 5 ]] || exit 2
+        load='particles=100000&sprites=24'
+        if [[ $test_name == light ]]; then load='particles=1000&sprites=4'; fi
+        args+=("file://$HOME/webgl-bench.html?$load&seconds=$duration");;
+    *) echo "Usage: $0 [heavy|light|bands] [seconds]" >&2; exit 2;;
+esac
+start=$(cut -d' ' -f1 /proc/uptime)
+timeout -k 4 $((duration+7)) "$here/run-chromium" "${args[@]}" >"$dir/browser" 2>&1 &
+pid=$!
+status=0
+for _ in {1..40}; do
+    if grep -qE '(RDK_RENDERER|LMUX_BENCH_START)' "$dir/browser" 2>/dev/null; then
+        break
+    fi
+    if ! kill -0 "$pid" 2>/dev/null; then
+        break
+    fi
+    sleep 0.25
+done
+sleep 1
+sudo cat "$state" >"$dir/display" || status=1
+grep -E 'mode:|Underflow cnt|allocated by|format=' "$dir/display" || status=1
+expected_wh=()
+if [[ $RDK_MODE =~ ^([0-9]+)x([0-9]+)@([0-9]+)Hz$ ]]; then
+    expected_wh=("${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}")
+    grep -Fq "mode: \"${BASH_REMATCH[1]}x${BASH_REMATCH[2]}\": ${BASH_REMATCH[3]} " "$dir/display" || status=1
+fi
+if [[ $RDK_MODE == 1920x1080@60Hz ]]; then
+    grep -q 'format=RG16 ' "$dir/display" || status=1
+    grep 'GL renderer: Vivante GC8000' "$dir/browser" || status=1
+fi
+if [[ $test_name == bands ]]; then
+    for n in {1..8}; do
+        sudo python3 "$here/check-scanout.py" "$card" "${expected_wh[@]}" || status=1
+        sleep 0.5
+    done
+fi
+rc=0
+wait "$pid" || rc=$?
+pid=
+sleep 2
+after_underflow=$(sudo cat "$state" | underflow_sum)
+underflow_delta=$((after_underflow - before_underflow))
+echo "underflow_delta=$underflow_delta rc=$rc"
+if ((underflow_delta != 0)); then
+    status=1
+fi
+sudo dmesg | awk -v start="$start" '{sub(/^\[ */,""); if ($1+0>start)print}' >"$dir/kernel"
+if [[ $rc != 124 ]] || ! grep -E '(RDK_RENDERER|LMUX_BENCH_RESULT).*Vivante GC8000' "$dir/browser"; then
+    echo "run-chromium unexpected exit rc=$rc" >&2
+    tail -25 "$dir/browser" >&2
+    status=1
+fi
+if grep -Ei 'MMU .*fault|recover hung GPU|underflow count|GPU not yet idle' "$dir/kernel" ||
+   grep -Ei 'GPU process exited|context lost|sync_.*info status error' "$dir/browser"; then
+    status=1
+fi
+if ((status == 0)); then echo "PASS $test_name $RDK_MODE"; else echo "FAIL $test_name $RDK_MODE"; fi
+exit "$status"

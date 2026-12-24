@@ -1,0 +1,18 @@
+# Build outputs & large artifacts
+*.img
+*.img.xz
+*.img.sha256
+*.tar.gz
+*.tar.xz
+*.bin
+*.ko
+*.so
+*.so.*
+build/
+out/
+rootfs-*/
+mesa/mesa-26.3.3/
+mesa/mesa-26.3.3-root/
+__pycache__/
+*.pyc
+.DS_Store

@@ -1,0 +1,12 @@
+[Unit]
+Description=RDK X5 Wi-Fi Antenna Switch (onboard trace)
+After=systemd-modules-load.service
+Before=NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/switch_antenna trace
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

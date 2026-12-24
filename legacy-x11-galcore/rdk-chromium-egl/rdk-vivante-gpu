@@ -1,0 +1,21 @@
+# Vivante GC8000L GPU acceleration for Chromium on RDK X5.
+# Re-created 2026-12-22; compositing fix 2026-12-23.
+#
+# 1. EGL shim ahead of Vivante in the loader path + ANGLE native GLES/EGL
+#    backend (no desktop GL; Vivante Vulkan lacks VK_KHR_image_format_list).
+# 2. VIV_X11_SWAP_INTERVAL=1: Vivante's X11 present defaults to DRI2 page
+#    flips whose fence sync is broken on this stack -> fullscreen windows
+#    flash. Interval 1 forces vblank-synced copy present (stable, ~1 vblank
+#    of extra latency). DO NOT REMOVE.
+# 3. --disable-gpu-sandbox: the GPU process's DRI2/pixmap ioctls are blocked
+#    by the Linux sandbox -> instant crash loop (exit 256) once hardware
+#    window compositing activates. Renderers/zygote sandbox unaffected.
+#    Required only when xfwm compositing is OFF (24-bit windows); with
+#    compositing ON Chromium silently falls back to software present
+#    (~150ms/frame overhead).
+# 4. xfwm compositing must stay OFF (xfconf /general/use_compositing=false):
+#    compositing WM -> ARGB toplevels -> Vivante has no RGBA window EGL
+#    config -> "No suitable EGL configs" -> software compositing.
+export VIV_X11_SWAP_INTERVAL=1
+export LD_LIBRARY_PATH="/usr/local/lib/rdk-chromium-egl:/usr/hobot/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+CHROMIUM_FLAGS="$CHROMIUM_FLAGS --use-angle=gles-egl --disable-gpu-sandbox"

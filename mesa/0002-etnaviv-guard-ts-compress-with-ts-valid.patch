@@ -1,0 +1,25 @@
+--- a/src/gallium/drivers/etnaviv/etnaviv_state.c
++++ b/src/gallium/drivers/etnaviv/etnaviv_state.c
+@@ -330,7 +330,7 @@
+             if (util_format_get_blocksizebits(surf->format) == 64)
+                ts_mem_config |= VIVS_TS_MEM_CONFIG_64BPP_FORMAT;
+ 
+-            if (level->ts_compress_fmt >= 0) {
++            if (level->ts_compress_fmt >= 0 && etna_resource_level_ts_valid(level)) {
+                /* overwrite bit breaks v1/v2 compression */
+                if (!screen->specs.v4_compression)
+                   cs->PE_COLOR_FORMAT &= ~VIVS_PE_COLOR_FORMAT_OVERWRITE;
+@@ -356,9 +356,11 @@
+          if (rt_use_ts) {
+             const uint64_t clear_value = etna_resource_level_clear_value(level);
+ 
++            const bool rt_compress = level->ts_compress_fmt >= 0 &&
++                                     etna_resource_level_ts_valid(level);
+             cs->RT_TS_MEM_CONFIG[rt - 1] =
+-               COND(level->ts_compress_fmt >= 0, VIVS_TS_RT_CONFIG_COMPRESSION) |
+-               COND(level->ts_compress_fmt >= 0, VIVS_TS_RT_CONFIG_COMPRESSION_FORMAT(level->ts_compress_fmt)) |
++               COND(rt_compress, VIVS_TS_RT_CONFIG_COMPRESSION) |
++               COND(rt_compress, VIVS_TS_RT_CONFIG_COMPRESSION_FORMAT(level->ts_compress_fmt)) |
+                COND(util_format_get_blocksizebits(surf->format) == 64, VIVS_TS_RT_CONFIG_64BPP_FORMAT);
+ 
+             cs->RT_TS_COLOR_CLEAR_VALUE[rt - 1] = clear_value;

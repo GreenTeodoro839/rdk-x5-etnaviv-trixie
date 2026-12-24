@@ -1,0 +1,28 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>RDK X5 scanout check</title>
+<style>body{margin:0}canvas{display:block;width:100vw;height:100vh}*{cursor:none}</style>
+<canvas></canvas>
+<script>
+const cv = document.querySelector('canvas');
+const gl = cv.getContext('webgl2', {antialias:false});
+if (!gl) throw new Error('WebGL2 unavailable');
+const debug = gl.getExtension('WEBGL_debug_renderer_info');
+console.log('RDK_RENDERER', gl.getParameter(debug ? debug.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+gl.enable(gl.SCISSOR_TEST);
+const colors = [[1,0,0],[0,1,0],[0,0,1],[1,1,1]];
+function draw() {
+  if (gl.isContextLost()) throw new Error('WebGL context lost');
+  if (cv.width !== innerWidth || cv.height !== innerHeight) {
+    cv.width = innerWidth;
+    cv.height = innerHeight;
+  }
+  for(let i=0; i<4; ++i) {
+    gl.scissor(i*cv.width/4, 0, cv.width/4, cv.height);
+    gl.clearColor(...colors[i], 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+  }
+  requestAnimationFrame(draw);
+}
+draw();
+</script>

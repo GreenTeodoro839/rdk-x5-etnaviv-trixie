@@ -1,0 +1,68 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>RDK X5 WebGL test</title>
+<body style="margin:0;background:#222">
+<canvas id="c" style="width:640px;height:480px;display:block"></canvas>
+<pre id="o" style="color:#0f0;font:16px monospace;padding:8px">starting…</pre>
+<script>
+const cv = document.getElementById('c');
+cv.width = 640; cv.height = 480;
+const out = document.getElementById('o');
+const gl = cv.getContext('webgl', {antialias: false});
+if (!gl) {
+    out.textContent = 'FAIL: no WebGL context';
+} else {
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const vendor   = ext ? gl.getParameter(ext.UNMASKED_VENDOR_WEBGL)
+                         : gl.getParameter(gl.VENDOR);
+    const renderer = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)
+                         : gl.getParameter(gl.RENDERER);
+    const version  = gl.getParameter(gl.VERSION);
+
+    const vs = 'attribute vec2 p; uniform float t;' +
+               'void main(){ mat2 r = mat2(cos(t), sin(t), -sin(t), cos(t));' +
+               ' gl_Position = vec4(r * p, 0., 1.); }';
+    const fs = 'precision mediump float;' +
+               'void main(){ gl_FragColor = vec4(fract(gl_FragCoord.xy / 64.), .5, 1.); }';
+    function sh(src, type) {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, src); gl.compileShader(s);
+        return s;
+    }
+    const pr = gl.createProgram();
+    gl.attachShader(pr, sh(vs, gl.VERTEX_SHADER));
+    gl.attachShader(pr, sh(fs, gl.FRAGMENT_SHADER));
+    gl.linkProgram(pr); gl.useProgram(pr);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(
+        [-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(pr, 'p');
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    const tl = gl.getUniformLocation(pr, 't');
+
+    let frames = 0;
+    const t0 = performance.now();
+    function frame(now) {
+        gl.uniform1f(tl, (now - t0) / 1000);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        frames++;
+        if (now - t0 < 8000) {
+            requestAnimationFrame(frame);
+        } else {
+            const fps = frames / ((now - t0) / 1000);
+            out.textContent =
+                'renderer: ' + renderer + '\nvendor:   ' + vendor +
+                '\nversion:  ' + version + '\nFPS: ' + fps.toFixed(1);
+            fetch('/report', {
+                method: 'POST',
+                body: JSON.stringify({
+                    fps: +fps.toFixed(1), renderer: renderer,
+                    vendor: vendor, version: version
+                })
+            });
+        }
+    }
+    requestAnimationFrame(frame);
+}
+</script>
