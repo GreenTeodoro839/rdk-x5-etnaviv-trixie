@@ -1,0 +1,16 @@
+# labwc environment file for the RDK X5 desktop.
+#
+# Parsed by labwc itself before the wlroots backend is created (and re-read on
+# --reconfigure), so it is the right place for compositor variables. Dynamic
+# per-boot decisions (WLR_DRM_DEVICES / WLR_BACKENDS headless fallback) live
+# in /usr/local/bin/rdk-desktop-session instead and must NOT be set here.
+
+# Always create a virtual output when no physical output exists (headless
+# boot, or a monitor unplugged after start) so wayvnc always has an output to
+# capture. The NOOP- prefix tells wayvnc this is a virtual output and lets
+# VNC clients resize it to their own resolution.
+LABWC_FALLBACK_OUTPUT=NOOP-fallback
+
+# Adwaita ships both icon and cursor themes on this image.
+XCURSOR_THEME=Adwaita
+XCURSOR_SIZE=24

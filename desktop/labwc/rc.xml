@@ -1,0 +1,116 @@
+<?xml version="1.0"?>
+
+<!--
+  labwc rc.xml for the RDK X5 desktop (labwc 0.8.x, Debian trixie).
+
+  Stacking window-manager config for the Wayland + Xfce panel desktop.
+  Output mode selection is handled at runtime by desktop/labwc/autostart
+  (wlr-randr); everything here is backend-independent.
+-->
+
+<labwc_config>
+
+  <core>
+    <decoration>server</decoration>
+    <gap>0</gap>
+    <adaptiveSync>no</adaptiveSync>
+    <allowTearing>no</allowTearing>
+    <!-- Auto-enable new outputs (and the NOOP-fallback virtual output). -->
+    <autoEnableOutputs>yes</autoEnableOutputs>
+    <reuseOutputMode>no</reuseOutputMode>
+    <!-- Keep Xwayland alive so GLX/X11 clients start faster (the Mesa
+         26.3.3 overlay provides libGLX_mesa.so.0 for real GLX). -->
+    <xwaylandPersistence>yes</xwaylandPersistence>
+  </core>
+
+  <theme>
+    <!-- Empty name: labwc's built-in default theme. -->
+    <name></name>
+    <cornerRadius>6</cornerRadius>
+    <font name="sans" size="10" />
+  </theme>
+
+  <!-- Window (A-Tab) switcher OSD. -->
+  <windowSwitcher show="yes" preview="yes" outlines="yes" allWorkspaces="no">
+    <fields>
+      <field content="type" width="25%" />
+      <field content="trimmed_identifier" width="25%" />
+      <field content="title" width="50%" />
+    </fields>
+  </windowSwitcher>
+
+  <resistance>
+    <screenEdgeStrength>20</screenEdgeStrength>
+    <windowEdgeStrength>20</windowEdgeStrength>
+  </resistance>
+
+  <focus>
+    <followMouse>no</followMouse>
+    <raiseOnFocus>no</raiseOnFocus>
+  </focus>
+
+  <desktops>
+    <popupTime>500</popupTime>
+    <names>
+      <name>Default</name>
+    </names>
+  </desktops>
+
+  <!--
+    <keyboard><default/> loads labwc's built-in keybinds, including:
+      A-Tab / A-S-Tab  window switching
+      A-F4             close window
+      A-Space          window menu
+      W-[arrow keys]   snap to edges, A-[arrows] move to edges
+    Custom binds below only add to / override those.
+  -->
+  <keyboard>
+    <default />
+
+    <keybind key="W-Return">
+      <action name="Execute" command="xfce4-terminal" />
+    </keybind>
+
+    <keybind key="W-e">
+      <action name="Execute" command="thunar" />
+    </keybind>
+
+    <!--
+      "Show desktop": labwc 0.8.3 (Debian trixie) has no ToggleShowDesktop
+      action, so minimize every toplevel through the
+      wlr-foreign-toplevel-management protocol instead (labwc honors those
+      requests). Restore windows from the panel's Window Buttons plugin.
+    -->
+    <keybind key="W-d">
+      <action name="Execute" command="wlrctl toplevel minimize" />
+    </keybind>
+
+    <!-- Screenshot of the whole output -> ~/rdk-screenshot-<timestamp>.png -->
+    <keybind key="Print">
+      <action name="Execute" command="sh -c 'exec grim &quot;$HOME/rdk-screenshot-$(date +%Y%m%d-%H%M%S).png&quot;'" />
+    </keybind>
+
+    <!-- Screenshot of a selected region (slurp picks the rectangle). -->
+    <keybind key="C-A-Print">
+      <action name="Execute" command="sh -c 'exec grim -g &quot;$(slurp)&quot; &quot;$HOME/rdk-screenshot-$(date +%Y%m%d-%H%M%S).png&quot;'" />
+    </keybind>
+  </keyboard>
+
+  <!--
+    <mouse><default/> loads labwc's built-in mousebinds:
+      titlebar drag     move window
+      border drag       resize window
+      A-drag            move/resize anywhere in the frame
+  -->
+  <mouse>
+    <default />
+
+    <!-- Right-click on the desktop opens the application menu. -->
+    <context name="Root">
+      <mousebind button="Right" action="Press">
+        <action name="ShowMenu" menu="root-menu" />
+      </mousebind>
+    </context>
+  </mouse>
+
+</labwc_config>

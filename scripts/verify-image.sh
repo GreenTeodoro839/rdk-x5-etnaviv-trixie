@@ -2,6 +2,8 @@
 # verify-image.sh — Read-only loop-mount verification of a packed RDK X5 SD card image
 #
 # Usage: sudo ./scripts/verify-image.sh [IMG] [KERNEL_OUT]
+#        (DESKTOP=1 verifies the labwc/Xfce/wayvnc/greetd desktop stack too;
+#         it auto-detects the desktop from /etc/greetd/config.toml when unset)
 set -euo pipefail
 
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -65,6 +67,11 @@ log "Verifying Mesa 26.3.3, GLVND, and ld.so.cache ..."
 strings "$MNT/etc/ld.so.cache" | grep -q '/usr/local/lib/aarch64-linux-gnu/libgallium-26.3.3.so' || die "ld.so.cache does not include Mesa 26.3.3"
 echo "  OK: libgallium-26.3.3.so ($(sha256sum "$MNT/usr/local/lib/aarch64-linux-gnu/libgallium-26.3.3.so" | awk '{print substr($1,1,12)}')...) + ld.so.cache"
 
+log "Verifying Mesa 26.3.3 GLX (libGLX_mesa.so.0 for XWayland GLX clients) ..."
+[ -f "$MNT/usr/local/lib/aarch64-linux-gnu/libGLX_mesa.so.0" ] || die "libGLX_mesa.so.0 missing (Mesa 26.3.3 built without -Dglx=dri?)"
+strings "$MNT/etc/ld.so.cache" | grep -q '/usr/local/lib/aarch64-linux-gnu/libGLX_mesa.so.0' || die "ld.so.cache does not include libGLX_mesa.so.0"
+echo "  OK: libGLX_mesa.so.0 present + in ld.so.cache"
+
 log "Verifying /etc/environment, modprobe blacklists, Wave5 firmware, and rdk-wayland toolkit ..."
 grep -qx 'ETNA_MESA_DEBUG=no_ts' "$MNT/etc/environment" || die "ETNA_MESA_DEBUG=no_ts missing from /etc/environment"
 grep -qx 'blacklist galcore' "$MNT/etc/modprobe.d/blacklist-galcore.conf" || die "blacklist-galcore.conf missing"
@@ -82,6 +89,97 @@ echo "  OK: /etc/environment, blacklists, and rdk-wayland toolkit match reposito
 if [ -f "$MNT/etc/rdk-x5-build-manifest.txt" ]; then
     log "Image embedded build manifest (/etc/rdk-x5-build-manifest.txt):"
     sed 's/^/  /' "$MNT/etc/rdk-x5-build-manifest.txt"
+fi
+
+# ---------------------------------------------------------------------------
+# Desktop stack verification (DESKTOP=1; auto-detected via greetd config)
+# ---------------------------------------------------------------------------
+DESKTOP="${DESKTOP:-}"
+if [ -z "$DESKTOP" ] && [ -f "$MNT/etc/greetd/config.toml" ] \
+        && grep -q 'rdk-desktop-session' "$MNT/etc/greetd/config.toml"; then
+    DESKTOP=1
+fi
+if [ "$DESKTOP" = 1 ]; then
+    log "Verifying desktop stack (DESKTOP=1): labwc + Xfce + wayvnc + greetd ..."
+
+    for bin in /usr/bin/labwc /usr/bin/wayvnc /usr/bin/wayvncctl /usr/bin/Xwayland \
+               /usr/bin/xfce4-panel /usr/bin/xfce4-terminal /usr/bin/thunar \
+               /usr/bin/mousepad /usr/bin/wlr-randr /usr/bin/swaybg /usr/bin/wlrctl \
+               /usr/bin/grim /usr/bin/slurp /usr/bin/tuigreet \
+               /usr/lib/systemd/system/greetd.service; do
+        [ -e "$MNT$bin" ] || die "desktop binary missing: $bin"
+    done
+    echo "  OK: labwc, wayvnc(+ctl), Xwayland, xfce4-panel, terminal/thunar/mousepad,"
+    echo "      wlr-randr, swaybg, wlrctl, grim, slurp, tuigreet, greetd.service"
+
+    for f in bin/rdk-desktop-session bin/rdk-vnc; do
+        cmp -s "$MNT/usr/local/$f" "$REPO_ROOT/desktop/$f" \
+            || die "desktop/$f mismatch (image vs repository)"
+    done
+    for f in rdk-desktop.default chromium/rdk-wayland wayvnc.config greetd/config.toml; do
+        case "$f" in
+            rdk-desktop.default) dst=etc/default/rdk-desktop ;;
+            chromium/rdk-wayland) dst=etc/chromium.d/rdk-wayland ;;
+            wayvnc.config) dst=etc/xdg/rdk-desktop/wayvnc.config ;;
+            greetd/config.toml) dst=etc/greetd/config.toml ;;
+        esac
+        cmp -s "$MNT/$dst" "$REPO_ROOT/desktop/$f" \
+            || die "desktop/$f mismatch (image vs repository)"
+    done
+    echo "  OK: rdk-desktop-session, rdk-vnc, /etc/default/rdk-desktop,"
+    echo "      /etc/chromium.d/rdk-wayland, wayvnc.config, /etc/greetd/config.toml"
+
+    for f in rc.xml menu.xml environment autostart; do
+        cmp -s "$MNT/etc/xdg/labwc/$f" "$REPO_ROOT/desktop/labwc/$f" \
+            || die "desktop/labwc/$f mismatch (image vs repository)"
+    done
+    echo "  OK: /etc/xdg/labwc/{rc,menu,environment,autostart}"
+
+    cmp -s "$MNT/etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml" \
+        "$REPO_ROOT/desktop/xfce4/xfce4-panel.xml" \
+        || die "desktop/xfce4/xfce4-panel.xml mismatch (image vs repository)"
+
+    # Seeded user config (non-destructive seeding): rc.xml must match the repo
+    # template; the panel config may have been customized by the user, so only
+    # require a complete first-boot layout (all expected plugins present).
+    cmp -s "$MNT/home/sunrise/.config/labwc/rc.xml" "$REPO_ROOT/desktop/labwc/rc.xml" \
+        || die "/home/sunrise/.config/labwc/rc.xml missing or diverged from repository"
+    [ -f "$MNT/home/sunrise/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml" ] \
+        || die "/home/sunrise/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml missing"
+    PANEL_XML="$MNT/home/sunrise/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml"
+    for plugin in whiskermenu launcher tasklist separator systray pulseaudio clock; do
+        grep -q "value=\"$plugin\"" "$PANEL_XML" \
+            || die "xfce4-panel.xml does not reference the '$plugin' plugin"
+    done
+    [ -f "$MNT/home/sunrise/.config/labwc/environment" ] \
+        || die "/home/sunrise/.config/labwc/environment missing"
+    grep -q '^LABWC_FALLBACK_OUTPUT=NOOP-fallback' "$MNT/home/sunrise/.config/labwc/environment" \
+        || die "LABWC_FALLBACK_OUTPUT=NOOP-fallback missing from labwc environment"
+    [ -f "$MNT/home/sunrise/.config/gtk-3.0/settings.ini" ] \
+        || die "/home/sunrise/.config/gtk-3.0/settings.ini missing"
+    echo "  OK: seeded xfce4-panel (whiskermenu/launchers/tasklist/systray/pulseaudio/clock),"
+    echo "      labwc rc.xml + environment (NOOP-fallback), gtk-3.0 settings"
+
+    # greetd must own VT1: service enabled (display-manager alias) and the
+    # conflicting getty@tty1 masked.
+    [ -L "$MNT/etc/systemd/system/display-manager.service" ] \
+        || die "greetd.service is not enabled (display-manager.service alias missing)"
+    readlink "$MNT/etc/systemd/system/display-manager.service" | grep -q 'greetd.service' \
+        || die "display-manager.service does not point at greetd.service"
+    [ -L "$MNT/etc/systemd/system/getty@tty1.service" ] \
+        || die "getty@tty1.service is not masked"
+    [ "$(readlink "$MNT/etc/systemd/system/getty@tty1.service")" = /dev/null ] \
+        || die "getty@tty1.service is not masked with /dev/null"
+    echo "  OK: greetd enabled (display-manager.service) and getty@tty1 masked"
+
+    # Headless/VNC support: Chromium wayland flags + wayvnc seed keys present.
+    grep -q -- '--ozone-platform=wayland' "$MNT/etc/chromium.d/rdk-wayland" \
+        || die "/etc/chromium.d/rdk-wayland lacks --ozone-platform=wayland"
+    grep -q '^enable_auth=true' "$MNT/etc/xdg/rdk-desktop/wayvnc.config" \
+        || die "wayvnc seed config lacks enable_auth=true"
+    echo "  OK: Chromium Wayland flags + wayvnc auth seed"
+else
+    log "DESKTOP=0 build: skipping desktop stack verification."
 fi
 
 log "All image checks PASSED: $IMG"
