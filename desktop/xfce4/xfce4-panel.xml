@@ -21,57 +21,63 @@
           <flexible separator> [Status Tray][PulseAudio][Clock]
 -->
 <channel name="xfce4-panel" version="1.0">
-  <property name="panels" type="uint" value="1">
-    <property name="panel-0" type="empty">
+  <property name="configver" type="int" value="2"/>
+  <property name="panels" type="array">
+    <value type="int" value="1"/>
+    <property name="dark-mode" type="bool" value="true"/>
+    <property name="panel-1" type="empty">
       <!-- p=6: top edge, numpad-style position; spans the full output. -->
       <property name="position" type="string" value="p=6;x=0;y=0"/>
       <property name="position-locked" type="bool" value="true"/>
       <property name="autohide-behavior" type="uint" value="0"/>
       <property name="length" type="uint" value="100"/>
-      <property name="size" type="uint" value="36"/>
+      <property name="icon-size" type="uint" value="20"/>
+      <property name="size" type="uint" value="34"/>
       <property name="plugin-ids" type="array">
-        <property type="int" value="1"/>
-        <property type="int" value="2"/>
-        <property type="int" value="3"/>
-        <property type="int" value="4"/>
-        <property type="int" value="5"/>
-        <property type="int" value="6"/>
-        <property type="int" value="7"/>
+        <value type="int" value="1"/>
+        <value type="int" value="2"/>
+        <value type="int" value="3"/>
+        <value type="int" value="4"/>
+        <value type="int" value="5"/>
+        <value type="int" value="6"/>
+        <value type="int" value="7"/>
+        <value type="int" value="8"/>
+        <value type="int" value="9"/>
       </property>
     </property>
   </property>
   <property name="plugins" type="empty">
-    <property name="plugin-1" type="empty">
-      <property name="name" type="string" value="whiskermenu"/>
-    </property>
-    <!-- Quick launchers: terminal, Chromium (Wayland/GLES flags come from
-         /etc/chromium.d/rdk-wayland), file manager. -->
-    <property name="plugin-2" type="empty">
-      <property name="name" type="string" value="launcher"/>
+    <property name="plugin-1" type="string" value="whiskermenu"/>
+    <!-- Quick launchers: Terminal, Chromium (Wayland/GLES flags come from
+         /etc/chromium.d/rdk-wayland), and Thunar file manager. -->
+    <property name="plugin-2" type="string" value="launcher">
       <property name="items" type="array">
-        <property type="string" value="xfce4-terminal.desktop"/>
-        <property type="string" value="chromium.desktop"/>
-        <property type="string" value="Thunar.desktop"/>
+        <value type="string" value="xfce4-terminal.desktop"/>
       </property>
     </property>
-    <property name="plugin-3" type="empty">
-      <property name="name" type="string" value="tasklist"/>
+    <property name="plugin-3" type="string" value="launcher">
+      <property name="items" type="array">
+        <value type="string" value="chromium.desktop"/>
+      </property>
     </property>
-    <!-- Expanding separator pushes tray/volume/clock to the right edge. -->
-    <property name="plugin-4" type="empty">
-      <property name="name" type="string" value="separator"/>
+    <property name="plugin-4" type="string" value="launcher">
+      <property name="items" type="array">
+        <value type="string" value="thunar.desktop"/>
+      </property>
+    </property>
+    <property name="plugin-5" type="string" value="tasklist">
+      <property name="grouping" type="uint" value="1"/>
+    </property>
+    <!-- Expanding transparent separator pushes tray/volume/clock right. -->
+    <property name="plugin-6" type="string" value="separator">
       <property name="expand" type="bool" value="true"/>
+      <property name="style" type="uint" value="0"/>
     </property>
-    <!-- Status Tray: hosts StatusNotifierItems such as nm-applet in
-         indicator mode and other tray-aware apps. -->
-    <property name="plugin-5" type="empty">
-      <property name="name" type="string" value="systray"/>
+    <!-- Status Tray: hosts StatusNotifierItems such as nm-applet in indicator mode. -->
+    <property name="plugin-7" type="string" value="systray">
+      <property name="square-icons" type="bool" value="true"/>
     </property>
-    <property name="plugin-6" type="empty">
-      <property name="name" type="string" value="pulseaudio"/>
-    </property>
-    <property name="plugin-7" type="empty">
-      <property name="name" type="string" value="clock"/>
-    </property>
+    <property name="plugin-8" type="string" value="pulseaudio"/>
+    <property name="plugin-9" type="string" value="clock"/>
   </property>
 </channel>

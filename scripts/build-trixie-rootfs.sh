@@ -681,13 +681,14 @@ if [ "$DESKTOP" = 1 ]; then
         "$XDG_HOME/xfce4/xfconf/xfce-perchannel-xml" \
         "$XDG_HOME/gtk-3.0"
     seed_user_file() {
-        local src="$1" dst="$2" mode="${3:-0644}"
-        if [ ! -e "$ROOTFS/$dst" ]; then
+        local src="$1" rel="$2" mode="${3:-0644}"
+        local dst="$ROOTFS/home/sunrise/$rel"
+        if [ ! -e "$dst" ]; then
             install -D -o "$SUNRISE_UID" -g "$SUNRISE_GID" -m "$mode" \
-                "$src" "$ROOTFS/$dst"
-            log "  seeded ~/${dst#/home/sunrise/}"
+                "$src" "$dst"
+            log "  seeded ~/$rel"
         else
-            log "  keeping existing ~/${dst#/home/sunrise/}"
+            log "  keeping existing ~/$rel"
         fi
     }
     seed_user_file "$DESKTOP_SRC/labwc/rc.xml"       ".config/labwc/rc.xml"
@@ -698,6 +699,10 @@ if [ "$DESKTOP" = 1 ]; then
         ".config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml"
     seed_user_file "$DESKTOP_SRC/xfce4/gtk-3.0-settings.ini" \
         ".config/gtk-3.0/settings.ini"
+
+    # Refresh ld.so.cache after desktop package installation so /usr/local
+    # Mesa 26.3.3 (EGL + GLX) stays indexed ahead of Debian backports libs.
+    in_chroot /sbin/ldconfig
 
     # --- greetd owns VT1: enable it, stop getty@tty1 from fighting it ------
     log "Enabling greetd.service and masking getty@tty1.service ..."

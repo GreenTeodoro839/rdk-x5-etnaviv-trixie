@@ -51,7 +51,7 @@
       <action name="Execute" command="pavucontrol" />
     </item>
     <item label="VNC Status">
-      <action name="Execute" command="xfce4-terminal -x rdk-vnc status" />
+      <action name="Execute" command="xfce4-terminal -H -x rdk-vnc status" />
     </item>
 
     <separator />
