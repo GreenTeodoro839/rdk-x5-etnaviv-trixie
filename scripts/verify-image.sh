@@ -65,13 +65,19 @@ log "Verifying Mesa 26.3.3, GLVND, and ld.so.cache ..."
 strings "$MNT/etc/ld.so.cache" | grep -q '/usr/local/lib/aarch64-linux-gnu/libgallium-26.3.3.so' || die "ld.so.cache does not include Mesa 26.3.3"
 echo "  OK: libgallium-26.3.3.so ($(sha256sum "$MNT/usr/local/lib/aarch64-linux-gnu/libgallium-26.3.3.so" | awk '{print substr($1,1,12)}')...) + ld.so.cache"
 
-log "Verifying /etc/environment and rdk-wayland toolkit ..."
+log "Verifying /etc/environment, modprobe blacklists, Wave5 firmware, and rdk-wayland toolkit ..."
 grep -qx 'ETNA_MESA_DEBUG=no_ts' "$MNT/etc/environment" || die "ETNA_MESA_DEBUG=no_ts missing from /etc/environment"
+grep -qx 'blacklist galcore' "$MNT/etc/modprobe.d/blacklist-galcore.conf" || die "blacklist-galcore.conf missing"
+grep -qx 'blacklist hobot_vpu' "$MNT/etc/modprobe.d/blacklist-hobot-vpu.conf" || die "blacklist-hobot-vpu.conf missing"
+if [ -n "${WAVE5_FW:-}" ] && [ -f "$WAVE5_FW" ]; then
+    cmp -s "$MNT/lib/firmware/cnm/wave521cl_x5_codec_fw.bin" "$WAVE5_FW" || die "Wave5 VPU firmware mismatch"
+    echo "  OK: /lib/firmware/cnm/wave521cl_x5_codec_fw.bin matches $WAVE5_FW"
+fi
 for f in run-chromium verify check-scanout.py weston-rgb565.ini bands.html; do
     cmp -s "$MNT/home/sunrise/rdk-wayland/$f" "$REPO_ROOT/tools/rdk-wayland/$f" || die "rdk-wayland/$f mismatch"
 done
 [ -f "$MNT/home/sunrise/webgl-bench.html" ] || die "webgl-bench.html missing"
-echo "  OK: /etc/environment + rdk-wayland toolkit match repository"
+echo "  OK: /etc/environment, blacklists, and rdk-wayland toolkit match repository"
 
 if [ -f "$MNT/etc/rdk-x5-build-manifest.txt" ]; then
     log "Image embedded build manifest (/etc/rdk-x5-build-manifest.txt):"

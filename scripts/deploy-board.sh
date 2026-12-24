@@ -83,16 +83,16 @@ case "$MODE" in
         log "Deploying Image, DTBs, modules ($KVER), and BUILD_MANIFEST.txt -> $BOARD"
         TMP_TAR="$(mktemp /tmp/rdk-kernel-deploy.XXXXXX.tar.gz)"
         trap 'rm -f "$TMP_TAR"' EXIT
-        tar -czf "$TMP_TAR" -C "$KERNEL_OUT" Image dtbs BUILD_MANIFEST.txt -C "$KERNEL_OUT/modules" "lib/modules/$KVER"
+        tar --owner=0 --group=0 -czf "$TMP_TAR" -C "$KERNEL_OUT" Image dtbs BUILD_MANIFEST.txt -C "$KERNEL_OUT/modules" "lib/modules/$KVER"
         run_scp "$TMP_TAR" "${BOARD}:/tmp/rdk-kernel-deploy.tar.gz"
         run_ssh "set -euo pipefail
             TMP=\$(mktemp -d)
             trap 'rm -rf \"\$TMP\" /tmp/rdk-kernel-deploy.tar.gz' EXIT
             tar -xzf /tmp/rdk-kernel-deploy.tar.gz -C \"\$TMP\"
             sudo install -m 0644 \"\$TMP/Image\" /boot/Image
-            sudo mkdir -p /boot/hobot
+            sudo mkdir -p /boot/hobot '/lib/modules/$KVER'
             sudo install -m 0644 \"\$TMP\"/dtbs/x5-*.dtb /boot/hobot/
-            sudo rsync -a \"\$TMP/lib/modules/$KVER/\" \"/lib/modules/$KVER/\"
+            sudo cp -a --no-preserve=ownership \"\$TMP/lib/modules/$KVER/.\" \"/lib/modules/$KVER/\"
             sudo install -m 0644 \"\$TMP/BUILD_MANIFEST.txt\" /etc/rdk-x5-build-manifest.txt
             sudo depmod -a '$KVER'
             sync

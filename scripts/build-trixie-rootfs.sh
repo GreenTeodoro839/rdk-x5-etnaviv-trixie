@@ -18,6 +18,7 @@ MIRROR="${MIRROR:-https://deb.debian.org/debian}"
 SEC_MIRROR="${SEC_MIRROR:-https://deb.debian.org/debian-security}"
 BOARD_REF="${BOARD_REF:-/mnt/rdk-build/board-ref}"
 MESA_ROOT="${MESA_ROOT:-}"
+WAVE5_FW="${WAVE5_FW:-/mnt/rdk-build/out/wave521cl_x5_codec_fw.bin}"
 WAYLAND_TOOLS="${WAYLAND_TOOLS:-$REPO_ROOT/tools/rdk-wayland}"
 BENCH_SRC="${BENCH_SRC:-$REPO_ROOT/legacy-x11-galcore/rdk-chromium-egl}"
 DEBOOTSTRAP="/usr/sbin/debootstrap"
@@ -338,6 +339,27 @@ for f in regulatory.db regulatory.db.p7s; do
         log "  keeping newer existing $f ($(stat -c '%y' "$dst" | cut -d. -f1))"
     fi
 done
+
+# Optional Wave521CL VPU firmware (not stored in public git; extract from official RDK X5
+# /usr/hobot/lib/firmware/libmm/chagall.bin -> wave521cl_x5_codec_fw.bin)
+WAVE5_FW_SRC=""
+for cand in \
+    "$WAVE5_FW" \
+    "$BOARD_REF/firmware/cnm/wave521cl_x5_codec_fw.bin" \
+    "$BOARD_REF/vendor-firmware/wave521cl_x5_codec_fw.bin"; do
+    if [ -n "$cand" ] && [ -f "$cand" ]; then
+        WAVE5_FW_SRC="$cand"
+        break
+    fi
+done
+if [ -n "$WAVE5_FW_SRC" ]; then
+    install -d -m 0755 "$FW_DST/cnm"
+    install -o root -g root -m 0644 "$WAVE5_FW_SRC" "$FW_DST/cnm/wave521cl_x5_codec_fw.bin"
+    log "  installed Wave5 VPU firmware -> /lib/firmware/cnm/wave521cl_x5_codec_fw.bin ($(sha256sum "$WAVE5_FW_SRC" | awk '{print substr($1,1,12)}')...)"
+else
+    log "NOTE: Wave5 VPU firmware not found (WAVE5_FW='$WAVE5_FW'); VPU hardware codec stays inactive until /lib/firmware/cnm/wave521cl_x5_codec_fw.bin is provided."
+fi
+
 chown -R root:root "$FW_DST"
 
 log "Writing module config files ..."
@@ -354,6 +376,9 @@ aic8800_fdrv
 EOF
 cat > "$ROOTFS/etc/modprobe.d/blacklist-galcore.conf" <<'EOF'
 blacklist galcore
+EOF
+cat > "$ROOTFS/etc/modprobe.d/blacklist-hobot-vpu.conf" <<'EOF'
+blacklist hobot_vpu
 EOF
 
 log "Installing weston.ini, test helper and WebGL benchmark pages ..."

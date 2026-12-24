@@ -11,6 +11,7 @@ KERNEL_OUT        ?= /mnt/rdk-build/out/kernel
 HOBOT_DRIVERS_SRC ?= /mnt/rdk-build/src/x5-hobot-drivers
 BOARD_REF         ?= /mnt/rdk-build/board-ref
 MESA_ROOT         ?= /mnt/rdk-build/out/mesa-26.3.3-root
+WAVE5_FW          ?= /mnt/rdk-build/out/wave521cl_x5_codec_fw.bin
 ROOTFS            ?= /mnt/rdk-build/rootfs-trixie
 IMG               ?= /mnt/rdk-build/out/rdk-x5-trixie-etnaviv.img
 MIRROR            ?= https://deb.debian.org/debian
@@ -66,6 +67,7 @@ rootfs:
 	  ROOTFS="$(ROOTFS)" \
 	  BOARD_REF="$(BOARD_REF)" \
 	  MESA_ROOT="$(MESA_ROOT)" \
+	  WAVE5_FW="$(WAVE5_FW)" \
 	  MIRROR="$(MIRROR)" \
 	  SEC_MIRROR="$(SEC_MIRROR)" \
 	  ./scripts/build-trixie-rootfs.sh
@@ -78,7 +80,7 @@ image:
 	  ./scripts/pack-sdcard.sh "$(KERNEL_OUT)" "$(ROOTFS)" "$(IMG)"
 
 verify-image:
-	sudo ./scripts/verify-image.sh "$(IMG)" "$(KERNEL_OUT)"
+	sudo WAVE5_FW="$(WAVE5_FW)" ./scripts/verify-image.sh "$(IMG)" "$(KERNEL_OUT)"
 
 all: kernel rootfs image verify-image
 
