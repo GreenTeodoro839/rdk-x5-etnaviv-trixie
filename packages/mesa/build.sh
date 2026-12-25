@@ -4,11 +4,51 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="${REPO_ROOT:-$(cd "$SCRIPT_DIR/../.." && pwd)}"
-MESA_VERSION="${MESA_VERSION:-26.3.3}"
-WAYLAND_PROTOCOLS_VERSION="${WAYLAND_PROTOCOLS_VERSION:-1.49}"
-CACHE_DIR="${CACHE_DIR:-$REPO_ROOT/cache}"
+# shellcheck source=lib/common.sh
+source "$REPO_ROOT/lib/common.sh"
+load_versions
 MESA_TARBALL_URL="${MESA_TARBALL_URL:-https://archive.mesa3d.org/mesa-${MESA_VERSION}.tar.xz}"
+
+compute_mesa_input_hash() {
+    (
+        cd "$SCRIPT_DIR"
+        {
+            printf 'MESA_VERSION=%s\n' "$MESA_VERSION"
+            printf 'WAYLAND_PROTOCOLS_VERSION=%s\n' "$WAYLAND_PROTOCOLS_VERSION"
+            printf 'MESA_TARBALL_URL=%s\n' "$MESA_TARBALL_URL"
+            while IFS= read -r rel; do
+                sha256sum "$rel"
+            done < <({
+                printf '%s\n' Dockerfile aarch64-cross.ini build.sh
+                find patches overlay -type f
+            } | LC_ALL=C sort)
+        } | sha256sum | awk '{print $1}'
+    )
+}
+
+if [ "${1:-}" = "--print-hash" ]; then
+    compute_mesa_input_hash
+    exit 0
+fi
+
+INPUT_HASH="$(compute_mesa_input_hash)"
+CACHE_DIR="${CACHE_DIR:-$REPO_ROOT/cache}"
 OUT_ROOT="${1:-${MESA_ROOT:-$REPO_ROOT/out/mesa-$MESA_VERSION}}"
+LIB_DIR="usr/local/lib/aarch64-linux-gnu"
+STAMP_FILE=".mesa-build.sha256"
+
+if [ "${FORCE_REBUILD:-0}" != "1" ] \
+    && [ -f "$OUT_ROOT/$STAMP_FILE" ] \
+    && [ "$(cat "$OUT_ROOT/$STAMP_FILE")" = "$INPUT_HASH" ] \
+    && [ -f "$OUT_ROOT/$LIB_DIR/libgallium-${MESA_VERSION}.so" ] \
+    && [ -f "$OUT_ROOT/$LIB_DIR/libGLX_mesa.so.0" ]; then
+    log "Mesa ${MESA_VERSION} overlay is up to date (hash=${INPUT_HASH:0:12}); skipping rebuild."
+    exit 0
+fi
+
+if [ -z "$OUT_ROOT" ] || [ "$OUT_ROOT" = "/" ]; then
+    die "unsafe OUT_ROOT '$OUT_ROOT'"
+fi
 
 if [ -n "${MESA_TARBALL:-}" ]; then
     [ -f "$MESA_TARBALL" ] || { echo "MESA_TARBALL not found: $MESA_TARBALL" >&2; exit 1; }
@@ -38,7 +78,13 @@ docker build -t "rdk-x5-mesa-${MESA_VERSION}" \
 
 mkdir -p "$OUT_ROOT"
 OUT_ROOT="$(cd "$OUT_ROOT" && pwd)"
-docker run --rm -e MESA_VERSION="$MESA_VERSION" -v "$OUT_ROOT:/out" "rdk-x5-mesa-${MESA_VERSION}" bash -euo pipefail -c '
+rm -f -- "${OUT_ROOT:?}/$STAMP_FILE"
+docker run --rm \
+    -e MESA_VERSION="$MESA_VERSION" \
+    -e HOST_UID="$(id -u)" \
+    -e HOST_GID="$(id -g)" \
+    -v "$OUT_ROOT:/out" "rdk-x5-mesa-${MESA_VERSION}" bash -euo pipefail -c '
+    rm -rf /out/usr /out/etc
     meson setup /tmp/build /src/mesa-${MESA_VERSION} \
         -Dplatforms=wayland,x11 -Dglx=dri -Degl=enabled -Dgbm=enabled \
         -Dgles1=disabled -Dgles2=enabled -Dopengl=true -Dglvnd=enabled \
@@ -55,6 +101,9 @@ docker run --rm -e MESA_VERSION="$MESA_VERSION" -v "$OUT_ROOT:/out" "rdk-x5-mesa
         /out/usr/local/lib/aarch64-linux-gnu/libgbm.so.1.0.0 \
         /out/usr/local/lib/aarch64-linux-gnu/gbm/dri_gbm.so \
         /out/usr/local/lib/aarch64-linux-gnu/dri/libdril_dri.so || true
+    chown -R "${HOST_UID}:${HOST_GID}" /out
 '
 rsync -a "$SCRIPT_DIR/overlay/" "$OUT_ROOT/"
+printf '%s\n' "$INPUT_HASH" > "$OUT_ROOT/$STAMP_FILE.tmp"
+mv -f "$OUT_ROOT/$STAMP_FILE.tmp" "$OUT_ROOT/$STAMP_FILE"
 echo "Mesa ${MESA_VERSION} overlay ready at: $OUT_ROOT"

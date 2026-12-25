@@ -22,21 +22,22 @@
 .
 ├── Makefile                     # 统一构建/部署/打包/校验入口（通过 PROFILE 选择镜像形态）
 ├── configs/
-│   ├── common.mk                # 唯一版本常量（MESA_VERSION=26.3.3 等）与仓库内默认路径
+│   ├── versions.env             # 唯一上游版本来源（DEBIAN_SUITE、TARGET_ARCH、MESA_VERSION、WAYLAND_PROTOCOLS_VERSION）
+│   ├── common.mk                # 引入 versions.env 与 local.mk，定义仓库内默认路径与默认参数
 │   └── profiles/                # minimal.mk / kiosk.mk / desktop.mk（定义 STAGES 列表）
-├── boards/rdk-x5/               # 板级 board.mk、boot.cmd 与板级 overlay/（hostname/fstab/模块/固件扩容服务等）
+├── boards/rdk-x5/               # 板级 board.mk（BOARD_HOSTNAME/BOARD_USER 等）、boot.cmd 与板级 overlay/（fstab/模块/固件扩容服务等）
 ├── packages/                    # 自定义编译产物配方（绝不内联在 stage 脚本里直接调编译器）
-│   ├── mesa/                    # Dockerfile + patches/ + build.sh 交叉编译 Mesa overlay
+│   ├── mesa/                    # Dockerfile + patches/ + overlay/（00-rdk-mesa.conf、10_rdk_mesa.json）+ 内容哈希 build.sh
 │   ├── rdk-rpcc-about/          # RDK X5 原生 rpcc About 插件（Makefile 交叉编译 + 防路径泄漏校验）
 │   └── rdk-wayvnc-compat/       # 空虚拟包 rdk-wayvnc-no-raspi-config（满足 RPi wayvnc 依赖）
-├── stages/                      # Rootfs 阶段：overlay/ + packages.list + services.list + pre/post-install.sh + verify.sh
-│   ├── 00-bootstrap/            # 生成/复用缓存 debootstrap tarball，全新解包 rootfs
-│   ├── 10-base/                 # Debian 源、基础系统包、locale/用户/密码、SSH/NetworkManager
+├── stages/                      # Rootfs 阶段：overlay/（或 templates/）+ packages.list + services.list + pre/post-install.sh + verify.sh
+│   ├── 00-bootstrap/            # 生成/复用缓存 debootstrap tarball 与 .meta.json，全新解包 rootfs
+│   ├── 10-base/                 # Debian 源、基础系统包、按 BOARD_HOSTNAME/BOARD_USER 生成 hostname/hosts/sudoers/密码
 │   ├── 20-hardware/             # 板级 overlay、boot.scr、固件、growpart 扩容服务
-│   ├── 30-graphics/             # Mesa backports、seatd、Chromium、Wayland 工具与 Mesa 26.3.3 overlay
+│   ├── 30-graphics/             # Mesa backports、seatd、Chromium、Wayland 工具与经哈希校验的 Mesa overlay
 │   ├── 40-kiosk/                # Weston + Cage（kiosk profile 专用）
-│   ├── 50-desktop/              # labwc 0.20.2 + RPi Wayland 桌面 + wayvnc 0.10.x + greetd（desktop profile 专用）
-│   └── 90-finalize/             # 清理 machine-id/apt lists/policy-rc.d，写入 rdk-x5-rootfs.env 与软件包清单
+│   ├── 50-desktop/              # labwc 0.20.2 + RPi Wayland 桌面 + wayvnc 0.10.x + 模板渲染的 greetd（desktop 专用）
+│   └── 90-finalize/             # 清理 machine-id/apt lists/policy-rc.d，写入纯 JSON rdk-x5-rootfs.json 与软件包清单
 ├── lib/                         # common.sh / chroot.sh / overlay.sh / verify.sh 共享库
 ├── scripts/                     # 由 Makefile 调用的构建/打包/校验/部署脚本（另含 doctor.sh）
 ├── tests/hardware/              # 板上 Wayland/WebGL 验收与压测工具（按需 `make deploy-tools` 推送，不预装进镜像）
@@ -52,7 +53,12 @@
 
 ## 快速开始与统一工作流
 
-版本常量集中在 `configs/common.mk`；默认构建目录均在仓库内（`work/`、`cache/`、`out/`）。如需放到独立磁盘，复制 `local.mk.example` 为 `local.mk` 并修改路径（`local.mk` 已被 `.gitignore` 忽略）。
+版本常量唯一来源是 `configs/versions.env`（由 `configs/common.mk` 在 `local.mk` 之前 `include`，并由脚本中的 `load_versions` 读取）；默认构建目录均在仓库内（`work/`、`cache/`、`out/`）。如需放到独立磁盘，复制 `local.mk.example` 为 `local.mk` 并修改路径（`local.mk` 已被 `.gitignore` 忽略）。
+
+- **Mesa 内容哈希缓存**：`make mesa` 由 `packages/mesa/build.sh` 计算 `MESA_VERSION`、`WAYLAND_PROTOCOLS_VERSION`、`MESA_TARBALL_URL` 及 `Dockerfile`/`aarch64-cross.ini`/`build.sh`/`patches/`/`overlay/` 全部相对路径与 SHA-256 的摘要；只有 `.mesa-build.sha256` 与当前摘要一致且 `libgallium-${MESA_VERSION}.so`、`libGLX_mesa.so.0` 存在时才跳过编译。重建前会清理旧 `usr/`、`etc/` 与旧戳记，构建后原子写入戳记；`make mesa-rebuild` 强制重编。`30-graphics` 安装前会用 `build.sh --print-hash` 严格校验戳记，只同步 `usr`/`etc`（不会把 `.mesa-build.sha256` 带进 rootfs），`30-graphics/verify.sh` 校验 `packages/mesa/overlay`（含 `00-rdk-mesa.conf`、`10_rdk_mesa.json`）。
+- **主机名、用户与密码**：`/etc/hostname`、`/etc/hosts`（含 tab 分隔的 `127.0.1.1` 条目）、`/etc/sudoers.d/10-${BOARD_USER}`（`0440`）均由 `BOARD_HOSTNAME`/`BOARD_USER` 动态生成；greetd 从 `stages/50-desktop/templates/greetd.config.toml` 替换 `@BOARD_USER@` 渲染到 `/etc/greetd/config.toml` 并在 `verify.sh` 中比对。`make rootfs` 不会回显或向 `sudo` 命令行传 `BOARD_PASSWORD=...`：若指定 `BOARD_PASSWORD_FILE` 则直接传给脚本，否则把 `BOARD_PASSWORD` 写入临时 `0600` 文件并用 `trap` 清理。独立直接运行脚本时，无 `BOARD_PASSWORD_FILE` 才回退到 `BOARD_PASSWORD`（默认 `sunrise`）。
+- **Bootstrap 缓存元数据**：`00-bootstrap` 维护 `cache/bootstrap/${DEBIAN_SUITE}-${TARGET_ARCH}.meta.json`（suite、arch、`minbase` variant、mirror、`created_utc`、`tar_sha256` 及干净 rootfs 的包版本字典）。执行 `make rootfs REFRESH_BOOTSTRAP=1` 可强制重建 tarball 与元数据；已有 tarball 缺元数据时会从解包后的干净 rootfs 补齐。
+- **纯 JSON 元数据与严格镜像校验**：`90-finalize` 用 `python3` 生成 `/etc/rdk-x5-rootfs.json`（记录 `board`、`profile`、`stages` 数组、`mesa_version`、`board_hostname`、`board_user`、`bootstrap_sha256` 等），全流程绝不 `source` rootfs/镜像里的文件。`make image` 打包前用 `json_get` 校验 `board`/`profile`/`mesa_version` 与当前参数一致，并在 manifest 中写入 `image_bootstrap_sha256`；`make verify` 显式传入期望的 `BOARD`、`PROFILE`、`STAGES`、`MESA_VERSION`、`BOARD_HOSTNAME`、`BOARD_USER` 等，由 `verify-image.sh` 用 `json_get` 严格比对一致后才按仓库期望的 `STAGES` 逐阶段执行 `verify.sh`（例如 `make PROFILE=desktop IMG=kiosk.img verify` 会立即报不匹配）。
 
 ```bash
 # 0. 检查宿主机依赖工具与当前配置（缺少工具时退出码为 1）
@@ -68,6 +74,8 @@ make all
 make kernel [RECONFIG=1]
 make mesa
 make rootfs
+# 可选：BOARD_PASSWORD_FILE=/path/to/0600-file 指定密码文件；REFRESH_BOOTSTRAP=1 重建干净 minbase 缓存
+# make rootfs BOARD_PASSWORD_FILE=/path/to/pwfile REFRESH_BOOTSTRAP=1
 make image
 make verify
 
@@ -111,7 +119,7 @@ RDK_MODE=1920x1080@60Hz ~/rdk-wayland/run-chromium
 
 ## 桌面与远程桌面摘要（`PROFILE=desktop`）
 
-- **登录与会话**：greetd 在 VT1 首次自动登录 `sunrise` 进入 `/usr/local/bin/rdk-desktop-session`（labwc 0.20.2 + `wf-panel-pi` + `pcmanfm-pi` + `lxterminal` + `geany` + `lxpolkit` + `xsettingsd` + PipeWire 音频，PiXtrix 主题），注销后回到 `tuigreet`；`getty@tty1` 已 mask。首次构建即写入干净的 `~/.config` 种子（源自 `/etc` 配置），无任何旧桌面迁移逻辑。
+- **登录与会话**：greetd 在 VT1 首次自动登录 `$BOARD_USER`（默认 `sunrise`，由 `templates/greetd.config.toml` 渲染）进入 `/usr/local/bin/rdk-desktop-session`（labwc 0.20.2 + `wf-panel-pi` + `pcmanfm-pi` + `lxterminal` + `geany` + `lxpolkit` + `xsettingsd` + PipeWire 音频，PiXtrix 主题），注销后回到 `tuigreet`；`getty@tty1` 已 mask。首次构建即写入干净的 `~/.config` 种子（源自 `/etc` 配置），无任何旧桌面迁移逻辑。
 - **APT 白名单 pin**：默认 `archive.raspberrypi.com` 优先级 `-1`，仅白名单（`labwc`、`libwlroots-0.20`、`wayvnc 0.10.x` 及配套 `libneatvnc1`/`libaml1`/FFmpeg、面板插件、`pcmanfm-pi`、`PiXtrix` 等）以 `990` 放行；`libwayland*` 单独从 `trixie-backports` 以 `990` 安装；Mesa、Chromium 等保持 Debian 源。`gpgv` 在安装 RPi 源之前装好并通过 `99rpi-gpgv` 验签。
 - **显示与 Headless VNC**：默认 `RDK_DESKTOP_MODE=1280x720@60Hz`（`dc8000Nano` 0-underflow 实测模式），autostart 通过 `wlr-randr` 和 kanshi 处理热插拔模式保持。未接 HDMI 时自动切 `WLR_BACKENDS=headless` + `NOOP-fallback` 虚拟输出，wayvnc 仍可 GPU 合成抓屏。
 - **wayvnc 0.10.x**：采用 RPi 原生 systemd 服务与 `SCM_RIGHTS` fd 传递附着桌面 Wayland socket；首次开机由 `wayvnc-generate-keys.service` 生成独立密钥（镜像内不预生成 `.pem`）。认证启用 PAM 系统账号密码（`pam_unix` + `pam_allow_desktopuser.so`），监听 `5900`（`::` 双栈），支持 RSA-AES 与 VeNCrypt/TLS（`relax_encryption=true`，兼容 TigerVNC/RealVNC/Remmina/macOS 屏幕共享）。登录凭据为 Linux 账号（如 `sunrise` 及其密码）。

@@ -19,7 +19,7 @@
     <autoEnableOutputs>yes</autoEnableOutputs>
     <reuseOutputMode>no</reuseOutputMode>
     <!-- Keep Xwayland alive so GLX/X11 clients start faster (the Mesa
-         26.3.3 overlay provides libGLX_mesa.so.0 for real GLX). -->
+         overlay provides libGLX_mesa.so.0 for real GLX). -->
     <xwaylandPersistence>yes</xwaylandPersistence>
   </core>
 

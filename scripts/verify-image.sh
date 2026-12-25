@@ -8,6 +8,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="${REPO_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 # shellcheck source=lib/common.sh
 source "$REPO_ROOT/lib/common.sh"
+load_versions
 # shellcheck source=lib/verify.sh
 source "$REPO_ROOT/lib/verify.sh"
 
@@ -52,24 +53,49 @@ done
 MNT="$(mktemp -d)"
 mount -o ro "${LOOP}p2" "$MNT"
 
-STAGES_OVERRIDE="${STAGES:-}"
-BOARD="${BOARD:-}"
-PROFILE="${PROFILE:-}"
-MESA_VERSION="${MESA_VERSION:-}"
-if [ -f "$MNT/etc/rdk-x5-rootfs.env" ]; then
-    # shellcheck disable=SC1091
-    source "$MNT/etc/rdk-x5-rootfs.env"
-fi
-STAGES="${STAGES_OVERRIDE:-${STAGES:-}}"
-[ -n "$STAGES" ] || die "STAGES is empty (no /etc/rdk-x5-rootfs.env in image and STAGES not set)"
-
 BOARD="${BOARD:-rdk-x5}"
+PROFILE="${PROFILE:-desktop}"
 BOARD_DIR="$REPO_ROOT/boards/$BOARD"
-MESA_VERSION="${MESA_VERSION:-26.3.3}"
+[ -f "$BOARD_DIR/board.mk" ] || die "board.mk not found: $BOARD_DIR/board.mk"
+
+read_mk_var() {
+    local file="$1" key="$2"
+    sed -n "s/^${key}[[:space:]]*[?:]*=[[:space:]]*//p" "$file" | tail -n 1
+}
+
+BOARD_HOSTNAME="${BOARD_HOSTNAME:-$(read_mk_var "$BOARD_DIR/board.mk" BOARD_HOSTNAME)}"
+BOARD_USER="${BOARD_USER:-$(read_mk_var "$BOARD_DIR/board.mk" BOARD_USER)}"
+PRIMARY_DTB="${PRIMARY_DTB:-$(read_mk_var "$BOARD_DIR/board.mk" PRIMARY_DTB)}"
+BOARD_HOSTNAME="${BOARD_HOSTNAME:-rdk-x5}"
 BOARD_USER="${BOARD_USER:-sunrise}"
 PRIMARY_DTB="${PRIMARY_DTB:-x5-rdk-v1p0.dtb}"
 WAVE5_FW="${WAVE5_FW:-}"
-export MNT
+
+if [ -z "${STAGES:-}" ]; then
+    profile_mk="$REPO_ROOT/configs/profiles/$PROFILE.mk"
+    [ -f "$profile_mk" ] || die "profile config not found: $profile_mk"
+    STAGES="$(read_mk_var "$profile_mk" STAGES)"
+fi
+[ -n "$STAGES" ] || die "expected STAGES is empty"
+
+META_JSON="$MNT/etc/rdk-x5-rootfs.json"
+[ -f "$META_JSON" ] || die "image metadata missing: $META_JSON"
+
+assert_meta_field() {
+    local key="$1" expected="$2" actual
+    actual="$(json_get "$META_JSON" "$key")" \
+        || die "cannot read '$key' from $META_JSON (missing key or invalid JSON)"
+    [ "$actual" = "$expected" ] \
+        || die "image metadata mismatch for '$key': expected '$expected', got '$actual'"
+}
+
+assert_meta_field board "$BOARD"
+assert_meta_field profile "$PROFILE"
+assert_meta_field stages "$STAGES"
+assert_meta_field mesa_version "$MESA_VERSION"
+assert_meta_field board_hostname "$BOARD_HOSTNAME"
+assert_meta_field board_user "$BOARD_USER"
+export MNT BOARD_HOSTNAME
 
 if [ -f "$MNT/etc/rdk-x5-build-manifest.txt" ]; then
     log "Image build manifest:"
@@ -83,7 +109,8 @@ for stage in "${stage_list[@]}"; do
         log "Verifying stage: $stage ..."
         (
             export STAGE_DIR="$stage_dir" MNT REPO_ROOT BOARD BOARD_DIR PROFILE \
-                KERNEL_OUT MESA_VERSION WAVE5_FW BOARD_USER PRIMARY_DTB
+                KERNEL_OUT DEBIAN_SUITE TARGET_ARCH MESA_VERSION WAVE5_FW \
+                BOARD_HOSTNAME BOARD_USER PRIMARY_DTB
             set -euo pipefail
             # shellcheck disable=SC1090,SC1091
             source "$stage_dir/verify.sh"

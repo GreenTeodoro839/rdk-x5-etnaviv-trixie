@@ -2,12 +2,22 @@
 set -euo pipefail
 
 USER_NAME="${BOARD_USER:-sunrise}"
+HOSTNAME_NAME="${BOARD_HOSTNAME:-rdk-x5}"
 
 check_overlay_matches "$STAGE_DIR/overlay"
 
-[ -f "$MNT/etc/sudoers.d/10-sunrise" ] || die "/etc/sudoers.d/10-sunrise missing"
-[ "$(stat -c '%a' "$MNT/etc/sudoers.d/10-sunrise")" = "440" ] \
-    || die "/etc/sudoers.d/10-sunrise mode is not 0440"
+[ -f "$MNT/etc/hostname" ] || die "/etc/hostname missing"
+[ "$(cat "$MNT/etc/hostname")" = "$HOSTNAME_NAME" ] \
+    || die "/etc/hostname does not match BOARD_HOSTNAME '$HOSTNAME_NAME'"
+grep -qxF $'127.0.1.1\t'"$HOSTNAME_NAME" "$MNT/etc/hosts" \
+    || die "/etc/hosts lacks tab-separated 127.0.1.1 entry for '$HOSTNAME_NAME'"
+
+SUDOERS_FILE="$MNT/etc/sudoers.d/10-${USER_NAME}"
+[ -f "$SUDOERS_FILE" ] || die "/etc/sudoers.d/10-${USER_NAME} missing"
+[ "$(stat -c '%a' "$SUDOERS_FILE")" = "440" ] \
+    || die "/etc/sudoers.d/10-${USER_NAME} mode is not 0440"
+[ "$(cat "$SUDOERS_FILE")" = "${USER_NAME} ALL=(ALL) NOPASSWD:ALL" ] \
+    || die "/etc/sudoers.d/10-${USER_NAME} content mismatch"
 
 [ -f "$MNT/etc/machine-id" ] || die "/etc/machine-id missing"
 [ ! -s "$MNT/etc/machine-id" ] || die "/etc/machine-id is non-empty"

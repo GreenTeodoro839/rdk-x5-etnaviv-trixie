@@ -3,6 +3,13 @@ set -euo pipefail
 
 USER_NAME="${BOARD_USER:-sunrise}"
 
+install -d -o root -g root -m 0755 "$ROOTFS/etc/greetd"
+sed "s|@BOARD_USER@|${USER_NAME}|g" "$STAGE_DIR/templates/greetd.config.toml" \
+    > "$ROOTFS/etc/greetd/config.toml.tmp"
+chown root:root "$ROOTFS/etc/greetd/config.toml.tmp"
+chmod 0644 "$ROOTFS/etc/greetd/config.toml.tmp"
+mv "$ROOTFS/etc/greetd/config.toml.tmp" "$ROOTFS/etc/greetd/config.toml"
+
 in_chroot apt-get autoremove --purge -y
 in_chroot apt-get check
 

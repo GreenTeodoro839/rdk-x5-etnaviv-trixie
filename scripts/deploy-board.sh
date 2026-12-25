@@ -6,9 +6,9 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="${REPO_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 # shellcheck source=lib/common.sh
 source "$REPO_ROOT/lib/common.sh"
+load_versions
 
 KERNEL_OUT="${KERNEL_OUT:-$REPO_ROOT/out/kernel}"
-MESA_VERSION="${MESA_VERSION:-26.3.3}"
 MESA_ROOT="${MESA_ROOT:-$REPO_ROOT/out/mesa-$MESA_VERSION}"
 SSH_OPTS=(-o StrictHostKeyChecking=no)
 

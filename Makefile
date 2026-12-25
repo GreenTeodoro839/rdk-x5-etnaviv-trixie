@@ -13,7 +13,6 @@ endif
 include boards/$(BOARD)/board.mk
 include configs/profiles/$(PROFILE).mk
 
-MESA_STAMP := $(MESA_ROOT)/usr/local/lib/aarch64-linux-gnu/libgallium-$(MESA_VERSION).so
 MESA_ENV := REPO_ROOT="$(REPO_ROOT)" MESA_VERSION="$(MESA_VERSION)" \
 	WAYLAND_PROTOCOLS_VERSION="$(WAYLAND_PROTOCOLS_VERSION)" \
 	MESA_TARBALL_URL="$(MESA_TARBALL_URL)" CACHE_DIR="$(CACHE_DIR)"
@@ -28,7 +27,7 @@ help:
 	  '  make doctor                          Check host tools and active build configuration' \
 	  '  make status                          Show toolkit/kernel git status and latest kernel manifest' \
 	  '  make kernel [RECONFIG=1]             Build & export kernel Image, DTBs, modules + manifest' \
-	  '  make mesa                            Cross-build Mesa $(MESA_VERSION) overlay (incremental stamp)' \
+	  '  make mesa                            Cross-build Mesa $(MESA_VERSION) overlay (content-hash cached)' \
 	  '  make mesa-rebuild                    Force a fresh Mesa overlay build' \
 	  '  make rootfs                          Build rootfs for the selected profile from clean bootstrap' \
 	  '  make image                           Pack sparse MBR SD card image + sidecar manifests' \
@@ -78,27 +77,38 @@ kernel:
 	RECONFIG="$(RECONFIG)" REQUIRE_CLEAN="$(REQUIRE_CLEAN)" \
 	./scripts/build-kernel.sh
 
-mesa: $(MESA_STAMP)
-
-$(MESA_STAMP):
+mesa:
 	$(MESA_ENV) ./packages/mesa/build.sh "$(MESA_ROOT)"
 
 mesa-rebuild:
-	$(MESA_ENV) ./packages/mesa/build.sh "$(MESA_ROOT)"
+	$(MESA_ENV) FORCE_REBUILD=1 ./packages/mesa/build.sh "$(MESA_ROOT)"
 
 rootfs:
+	@mkdir -p "$(WORK_DIR)" "$(CACHE_DIR)" "$(OUT_DIR)"
+	@pwfile=""; sudo_pwfile="$(BOARD_PASSWORD_FILE)"; \
+	if [ -z "$$sudo_pwfile" ]; then \
+	  pwfile="$$(mktemp)"; \
+	  trap 'rm -f "$$pwfile"' EXIT; \
+	  chmod 0600 "$$pwfile"; \
+	  printf '%s\n' '$(subst ','\'',$(BOARD_PASSWORD))' > "$$pwfile"; \
+	  sudo_pwfile="$$pwfile"; \
+	fi; \
 	sudo REPO_ROOT="$(REPO_ROOT)" BOARD="$(BOARD)" BOARD_DIR="$(REPO_ROOT)/boards/$(BOARD)" \
-	BOARD_USER="$(BOARD_USER)" BOARD_PASSWORD="$(BOARD_PASSWORD)" \
+	BOARD_HOSTNAME="$(BOARD_HOSTNAME)" BOARD_USER="$(BOARD_USER)" \
+	BOARD_PASSWORD_FILE="$$sudo_pwfile" \
 	PROFILE="$(PROFILE)" STAGES="$(STAGES)" DEBIAN_SUITE="$(DEBIAN_SUITE)" \
 	TARGET_ARCH="$(TARGET_ARCH)" WORK_DIR="$(WORK_DIR)" CACHE_DIR="$(CACHE_DIR)" \
 	OUT_DIR="$(OUT_DIR)" ROOTFS="$(ROOTFS)" \
 	MIRROR="$(MIRROR)" SEC_MIRROR="$(SEC_MIRROR)" \
-	MESA_VERSION="$(MESA_VERSION)" MESA_ROOT="$(MESA_ROOT)" \
+	MESA_VERSION="$(MESA_VERSION)" WAYLAND_PROTOCOLS_VERSION="$(WAYLAND_PROTOCOLS_VERSION)" \
+	MESA_TARBALL_URL="$(MESA_TARBALL_URL)" MESA_ROOT="$(MESA_ROOT)" \
+	REFRESH_BOOTSTRAP="$(REFRESH_BOOTSTRAP)" \
 	VENDOR_FW_DIR="$(VENDOR_FW_DIR)" WAVE5_FW="$(WAVE5_FW)" \
 	CROSS_CC="$(CROSS_CC)" \
 	./scripts/build-rootfs.sh
 
 image:
+	@mkdir -p "$(OUT_DIR)" "$(dir $(IMG))"
 	sudo REPO_ROOT="$(REPO_ROOT)" BOARD="$(BOARD)" PROFILE="$(PROFILE)" \
 	KERNEL_OUT="$(KERNEL_OUT)" ROOTFS="$(ROOTFS)" IMG="$(IMG)" \
 	PRIMARY_DTB="$(PRIMARY_DTB)" IMAGE_P1_MB="$(IMAGE_P1_MB)" \
@@ -107,8 +117,11 @@ image:
 	./scripts/build-image.sh
 
 verify:
-	sudo REPO_ROOT="$(REPO_ROOT)" KERNEL_OUT="$(KERNEL_OUT)" \
-	WAVE5_FW="$(WAVE5_FW)" BOARD_USER="$(BOARD_USER)" PRIMARY_DTB="$(PRIMARY_DTB)" \
+	sudo REPO_ROOT="$(REPO_ROOT)" BOARD="$(BOARD)" PROFILE="$(PROFILE)" \
+	STAGES="$(STAGES)" DEBIAN_SUITE="$(DEBIAN_SUITE)" TARGET_ARCH="$(TARGET_ARCH)" \
+	MESA_VERSION="$(MESA_VERSION)" BOARD_HOSTNAME="$(BOARD_HOSTNAME)" \
+	BOARD_USER="$(BOARD_USER)" PRIMARY_DTB="$(PRIMARY_DTB)" \
+	KERNEL_OUT="$(KERNEL_OUT)" WAVE5_FW="$(WAVE5_FW)" \
 	./scripts/verify-image.sh "$(IMG)" "$(KERNEL_OUT)"
 
 all:

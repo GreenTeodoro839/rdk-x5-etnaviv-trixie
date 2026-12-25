@@ -162,7 +162,7 @@ fi
 # follow the lifetime of this labwc instance (HDMI hotplug rebuilds the
 # layer-shell surfaces cleanly on restart).
 # ---------------------------------------------------------------------------
-mkdir -p "${HOME:-/home/sunrise}/Desktop" 2>/dev/null || true
+[ -n "${HOME:-}" ] && mkdir -p "$HOME/Desktop" 2>/dev/null || true
 
 # Capture the compositor PID at top level so background subshells follow the
 # lifetime of this labwc instance and exit cleanly when labwc ends. Never fall

@@ -53,7 +53,7 @@ export XDG_CURRENT_DESKTOP=LXDE
 export XDG_MENU_PREFIX=lxde-
 export XCURSOR_THEME=PiXtrix
 export XCURSOR_SIZE=24
-mkdir -p "${HOME:-/home/sunrise}/Desktop" 2>/dev/null || true
+[ -n "${HOME:-}" ] && mkdir -p "$HOME/Desktop" 2>/dev/null || true
 export WLR_RENDERER=gles2
 export GDK_BACKEND=wayland,x11
 # Semicolon-separated fallback list (native Wayland, then XWayland/X11).

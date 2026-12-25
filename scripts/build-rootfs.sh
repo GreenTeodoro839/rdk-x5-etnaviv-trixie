@@ -8,6 +8,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="${REPO_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 # shellcheck source=lib/common.sh
 source "$REPO_ROOT/lib/common.sh"
+load_versions
 # shellcheck source=lib/chroot.sh
 source "$REPO_ROOT/lib/chroot.sh"
 # shellcheck source=lib/overlay.sh
@@ -17,9 +18,8 @@ require_root
 
 BOARD="${BOARD:-rdk-x5}"
 BOARD_DIR="${BOARD_DIR:-$REPO_ROOT/boards/$BOARD}"
+BOARD_HOSTNAME="${BOARD_HOSTNAME:-rdk-x5}"
 PROFILE="${PROFILE:-desktop}"
-DEBIAN_SUITE="${DEBIAN_SUITE:-trixie}"
-TARGET_ARCH="${TARGET_ARCH:-arm64}"
 WORK_DIR="${WORK_DIR:-$REPO_ROOT/work}"
 CACHE_DIR="${CACHE_DIR:-$REPO_ROOT/cache}"
 OUT_DIR="${OUT_DIR:-$REPO_ROOT/out}"
@@ -27,23 +27,29 @@ ROOTFS="${ROOTFS:-$WORK_DIR/$PROFILE/rootfs}"
 APT_CACHE_DIR="${APT_CACHE_DIR:-$CACHE_DIR/apt}"
 MIRROR="${MIRROR:-https://deb.debian.org/debian}"
 SEC_MIRROR="${SEC_MIRROR:-https://deb.debian.org/debian-security}"
-MESA_VERSION="${MESA_VERSION:-26.3.3}"
 MESA_ROOT="${MESA_ROOT:-$OUT_DIR/mesa-$MESA_VERSION}"
+MESA_TARBALL_URL="${MESA_TARBALL_URL:-https://archive.mesa3d.org/mesa-${MESA_VERSION}.tar.xz}"
 BOARD_USER="${BOARD_USER:-sunrise}"
-BOARD_PASSWORD="${BOARD_PASSWORD:-sunrise}"
+BOARD_PASSWORD_FILE="${BOARD_PASSWORD_FILE:-}"
+REFRESH_BOOTSTRAP="${REFRESH_BOOTSTRAP:-0}"
 CROSS_CC="${CROSS_CC:-aarch64-linux-gnu-gcc}"
 VENDOR_FW_DIR="${VENDOR_FW_DIR:-}"
 WAVE5_FW="${WAVE5_FW:-}"
 STAGES="${STAGES:-}"
+
+if [ -n "$BOARD_PASSWORD_FILE" ]; then
+    [ -r "$BOARD_PASSWORD_FILE" ] || die "BOARD_PASSWORD_FILE is not readable: $BOARD_PASSWORD_FILE"
+fi
 
 [ -n "$STAGES" ] || die "STAGES is empty (include a profile from configs/profiles/*.mk)"
 [ -d "$BOARD_DIR" ] || die "BOARD_DIR not found: $BOARD_DIR"
 validate_rootfs_path "$ROOTFS"
 require_cmd rsync chroot mount umount debootstrap tar zstd mkimage
 
-export REPO_ROOT BOARD BOARD_DIR PROFILE DEBIAN_SUITE TARGET_ARCH \
+export REPO_ROOT BOARD BOARD_DIR BOARD_HOSTNAME PROFILE DEBIAN_SUITE TARGET_ARCH \
     WORK_DIR CACHE_DIR OUT_DIR ROOTFS APT_CACHE_DIR MIRROR SEC_MIRROR \
-    MESA_VERSION MESA_ROOT BOARD_USER BOARD_PASSWORD CROSS_CC \
+    MESA_VERSION WAYLAND_PROTOCOLS_VERSION MESA_TARBALL_URL MESA_ROOT \
+    BOARD_USER BOARD_PASSWORD_FILE REFRESH_BOOTSTRAP CROSS_CC \
     VENDOR_FW_DIR WAVE5_FW STAGES
 
 trap cleanup_mounts EXIT

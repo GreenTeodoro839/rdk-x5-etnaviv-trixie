@@ -33,9 +33,19 @@ from `stages/50-desktop/overlay/`:
 | `stages/50-desktop/overlay/etc/wayvnc/config` | `/etc/wayvnc/config` (root:vnc 0640, dir 0750) — dual-stack `::` port `5900`, `enable_auth=true`, `enable_pam=true`, `relax_encryption=true` |
 | `stages/50-desktop/overlay/etc/systemd/system/wayvnc.service.d/rdk-x5.conf` | Drop-in over RPi `wayvnc.service`: skips `wayvnc-run.sh` (`/etc/default/keyboard` & Pi-only `WAYVNC_CMA`), exports `ETNA_MESA_DEBUG=no_ts`, runs `wayvnc --detached --gpu --render-cursor` directly |
 | `stages/50-desktop/overlay/etc/systemd/system/wayvnc-control.service.d/rdk-x5.conf` | Waits briefly for `/run/wayvnc/wayvncctl.sock` and runs `/usr/sbin/wayvnc-control.py` under `/usr/bin/python3` |
-| `stages/50-desktop/overlay/etc/greetd/config.toml` | `/etc/greetd/config.toml` (root) — `vt = 1`, once-per-boot auto-login, `tuigreet` fallback |
+| `stages/50-desktop/templates/greetd.config.toml` | Rendered with `sed` substituting `@BOARD_USER@` → `$BOARD_USER` to `/etc/greetd/config.toml` (`root:root 0644`) — `vt = 1`, once-per-boot auto-login of the configured board user, `tuigreet` fallback; `verify.sh` compares against the rendered template |
 | `stages/50-desktop/overlay/etc/polkit-1/rules.d/50-rdk-networkmanager.rules` | `/etc/polkit-1/rules.d/50-rdk-networkmanager.rules` — allows `netdev`/`sudo` members all `org.freedesktop.NetworkManager.*` actions |
 | `packages/rdk-wayvnc-compat/` | Builds and installs the empty `rdk-wayvnc-no-raspi-config` `.deb` (`Provides: raspi-config (= 99999999+1)`) before `packages.list` runs |
+
+Versions come solely from `configs/versions.env` (via `load_versions` and
+`common.mk`). `BOARD_HOSTNAME` drives `/etc/hostname` and `/etc/hosts`,
+`BOARD_USER` drives the user and `0440 root:root` `/etc/sudoers.d/10-<BOARD_USER>`,
+and `BOARD_PASSWORD_FILE` supplies passwords without exposing them on `sudo`'s
+command line (or build logs). Rootfs identity is written as pure JSON to
+`/etc/rdk-x5-rootfs.json` (including `board_hostname` and `board_user`); `make
+image` checks `board`/`profile`/`mesa_version` before packing and `make verify`
+strictly compares all expected fields (including `board_hostname` and
+`board_user`) before running stage `verify.sh` scripts.
 
 Every rootfs build starts from a fresh clean bootstrap tarball. Per-user files in
 `/home/<BOARD_USER>/.config` are seeded once at image build time directly from
@@ -51,7 +61,8 @@ receive Raspberry Pi APT source/pin/key files (`40-kiosk/verify.sh` asserts this
 - **Default deny on RPi origin**: `20-raspberrypi` sets `Package: *` /
   `Pin: origin archive.raspberrypi.com` / `Pin-Priority: -1`, so only packages
   in the `Pin-Priority: 990` allowlists can come from RPi. Mesa (`26.1.x`
-  trixie-backports, plus the local Mesa 26.3.3 overlay under `/usr/local`),
+  trixie-backports, plus the local `MESA_VERSION` overlay under `/usr/local`
+  configured by `00-rdk-mesa.conf` and `10_rdk_mesa.json`),
   `chromium*`, `weston`, `cage`, `raspi-config*`, `raspi-utils*` and
   `rpd-common` stay excluded / pure Debian. `wayvnc` (`0.10.x`),
   `libneatvnc1` (`1.0.x`), `libaml1` (`1.0.x`) and the matching RPi FFmpeg
@@ -114,7 +125,7 @@ receive Raspberry Pi APT source/pin/key files (`40-kiosk/verify.sh` asserts this
   by `SO_PEERCRED` — no `CAP_DAC_OVERRIDE` needed), re-attaches on `detached`
   events, and disconnects mismatched PAM users.
 - **GLX**: labwc keeps XWayland persistent (`xwaylandPersistence yes`); the
-  Mesa 26.3.3 overlay provides `libGLX_mesa.so.0` (`-Dglx=dri`), so X11/GLX
+  Mesa `MESA_VERSION` overlay provides `libGLX_mesa.so.0` (`-Dglx=dri`), so X11/GLX
   apps run through XWayland with hardware GL.
 
 ## Desktop session supervision & hotplug behaviour (verified by stage `verify.sh` scripts via `make verify`)

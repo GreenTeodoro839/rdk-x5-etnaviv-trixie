@@ -5,13 +5,38 @@ install -d -m 0755 "$WORK_DIR/$PROFILE"
 # shellcheck disable=SC2016
 in_chroot dpkg-query -W -f='${Package}\t${Version}\n' | sort > "$WORK_DIR/$PROFILE/packages.txt"
 
-{
-    printf 'BOARD=%q\n' "$BOARD"
-    printf 'PROFILE=%q\n' "$PROFILE"
-    printf 'STAGES=%q\n' "${STAGES:-}"
-    printf 'MESA_VERSION=%q\n' "${MESA_VERSION:-}"
-    printf 'ROOTFS_BUILT_UTC=%q\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-} > "$ROOTFS/etc/rdk-x5-rootfs.env"
+BOOTSTRAP_META="$CACHE_DIR/bootstrap/${DEBIAN_SUITE}-${TARGET_ARCH}.meta.json"
+BOOTSTRAP_SHA256=""
+if [ -f "$BOOTSTRAP_META" ]; then
+    BOOTSTRAP_SHA256="$(json_get "$BOOTSTRAP_META" tar_sha256 2>/dev/null || true)"
+fi
+ROOTFS_BUILT_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+python3 - "$ROOTFS/etc/rdk-x5-rootfs.json" \
+    "$BOARD" "$PROFILE" "${STAGES:-}" "$DEBIAN_SUITE" "$TARGET_ARCH" \
+    "${MESA_VERSION:-}" "${BOARD_HOSTNAME:-}" "${BOARD_USER:-}" \
+    "$BOOTSTRAP_SHA256" "$ROOTFS_BUILT_UTC" <<'EOF_PY'
+import json
+import sys
+
+(path, board, profile, stages, suite, arch, mesa_version, hostname,
+ user, bootstrap_sha256, built_utc) = sys.argv[1:]
+data = {
+    "board": board,
+    "profile": profile,
+    "stages": stages.split(),
+    "debian_suite": suite,
+    "target_arch": arch,
+    "mesa_version": mesa_version,
+    "board_hostname": hostname,
+    "board_user": user,
+    "bootstrap_sha256": bootstrap_sha256,
+    "rootfs_built_utc": built_utc,
+}
+with open(path, "w", encoding="utf-8") as fh:
+    json.dump(data, fh, indent=2, sort_keys=True)
+    fh.write("\n")
+EOF_PY
 
 chmod 0644 "$ROOTFS/etc/machine-id" 2>/dev/null || true
 : > "$ROOTFS/etc/machine-id"

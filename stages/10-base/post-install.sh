@@ -2,7 +2,19 @@
 set -euo pipefail
 
 USER_NAME="${BOARD_USER:-sunrise}"
-USER_PASS="${BOARD_PASSWORD:-sunrise}"
+HOSTNAME_NAME="${BOARD_HOSTNAME:-rdk-x5}"
+[[ "$USER_NAME" =~ ^[a-z_][a-z0-9_-]*$ ]] || die "invalid BOARD_USER: '$USER_NAME'"
+[[ "$HOSTNAME_NAME" =~ ^[a-zA-Z0-9.-]+$ ]] || die "invalid BOARD_HOSTNAME: '$HOSTNAME_NAME'"
+if [ -n "${BOARD_PASSWORD_FILE:-}" ]; then
+    [ -r "$BOARD_PASSWORD_FILE" ] || die "BOARD_PASSWORD_FILE is not readable: $BOARD_PASSWORD_FILE"
+    USER_PASS="$(head -n 1 "$BOARD_PASSWORD_FILE")"
+else
+    USER_PASS="${BOARD_PASSWORD:-sunrise}"
+fi
+
+printf '%s\n' "$HOSTNAME_NAME" > "$ROOTFS/etc/hostname"
+printf '127.0.0.1\tlocalhost\n127.0.1.1\t%s\n::1\tlocalhost ip6-localhost ip6-loopback\nfe00::0\tip6-localnet\nff00::0\tip6-mcastprefix\nff02::1\tip6-allnodes\nff02::2\tip6-allrouters\n' \
+    "$HOSTNAME_NAME" > "$ROOTFS/etc/hosts"
 
 if grep -qE '^# *en_US\.UTF-8' "$ROOTFS/etc/locale.gen"; then
     sed -i 's/^# *en_US\.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' "$ROOTFS/etc/locale.gen"
@@ -23,5 +35,6 @@ fi
 
 printf 'root:%s\n%s:%s\n' "$USER_PASS" "$USER_NAME" "$USER_PASS" | in_chroot chpasswd
 
-chown root:root "$ROOTFS/etc/sudoers.d/10-sunrise"
-chmod 0440 "$ROOTFS/etc/sudoers.d/10-sunrise"
+printf '%s ALL=(ALL) NOPASSWD:ALL\n' "$USER_NAME" > "$ROOTFS/etc/sudoers.d/10-${USER_NAME}"
+chown root:root "$ROOTFS/etc/sudoers.d/10-${USER_NAME}"
+chmod 0440 "$ROOTFS/etc/sudoers.d/10-${USER_NAME}"

@@ -1,11 +1,8 @@
 REPO_ROOT ?= $(CURDIR)
+include $(REPO_ROOT)/configs/versions.env
 -include $(REPO_ROOT)/local.mk
 
-DEBIAN_SUITE ?= trixie
-TARGET_ARCH ?= arm64
-MESA_VERSION ?= 26.3.3
 MESA_TARBALL_URL ?= https://archive.mesa3d.org/mesa-$(MESA_VERSION).tar.xz
-WAYLAND_PROTOCOLS_VERSION ?= 1.49
 
 BOARD ?= rdk-x5
 PROFILE ?= desktop
@@ -27,6 +24,8 @@ MIRROR ?= https://deb.debian.org/debian
 SEC_MIRROR ?= https://deb.debian.org/debian-security
 CROSS_COMPILE ?= aarch64-linux-gnu-
 CROSS_CC ?= aarch64-linux-gnu-gcc
+BOARD_PASSWORD_FILE ?=
+REFRESH_BOOTSTRAP ?= 0
 REQUIRE_CLEAN ?= 0
 RECONFIG ?= 0
 

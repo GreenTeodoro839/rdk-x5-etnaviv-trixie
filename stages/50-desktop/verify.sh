@@ -6,6 +6,12 @@ USER_NAME="${BOARD_USER:-sunrise}"
 check_overlay_matches "$STAGE_DIR/apt-overlay"
 check_overlay_matches "$STAGE_DIR/overlay"
 
+cmp -s "$MNT/etc/greetd/config.toml" \
+    <(sed "s|@BOARD_USER@|${USER_NAME}|g" "$STAGE_DIR/templates/greetd.config.toml") \
+    || die "/etc/greetd/config.toml differs from rendered template for user '$USER_NAME'"
+[ "$(stat -c '%a' "$MNT/etc/greetd/config.toml")" = "644" ] \
+    || die "/etc/greetd/config.toml mode is not 0644"
+
 for f in \
     /usr/bin/labwc /usr/bin/wayvnc /usr/bin/wayvncctl /usr/bin/Xwayland \
     /usr/bin/wf-panel-pi /usr/bin/wfpanelctl /usr/bin/pcmanfm /usr/bin/lxterminal \
@@ -158,15 +164,15 @@ for path in sys.argv[1:]:
     assert show is not None and show.get('menu') == 'root-menu', 'Root Right Press must ShowMenu root-menu'
 EOF_PY
 
-SUNRISE_UIDGID="$(stat -c '%u:%g' "$MNT/home/$USER_NAME")"
-SUNRISE_UID="${SUNRISE_UIDGID%%:*}"
-SUNRISE_GID="${SUNRISE_UIDGID#*:}"
-[ "$SUNRISE_UID" -gt 0 ] \
-    || die "/home/$USER_NAME is owned by uid:gid $SUNRISE_UIDGID (must be a real user)"
+USER_UIDGID="$(stat -c '%u:%g' "$MNT/home/$USER_NAME")"
+USER_UID="${USER_UIDGID%%:*}"
+USER_GID="${USER_UIDGID#*:}"
+[ "$USER_UID" -gt 0 ] \
+    || die "/home/$USER_NAME is owned by uid:gid $USER_UIDGID (must be a real user)"
 for d in .config .local Desktop; do
     [ -d "$MNT/home/$USER_NAME/$d" ] || continue
-    bad="$(find "$MNT/home/$USER_NAME/$d" \( ! -uid "$SUNRISE_UID" -o ! -gid "$SUNRISE_GID" \) -print -quit)"
-    [ -z "$bad" ] || die "/home/$USER_NAME/$d contains entries not owned by $SUNRISE_UIDGID (first: $bad)"
+    bad="$(find "$MNT/home/$USER_NAME/$d" \( ! -uid "$USER_UID" -o ! -gid "$USER_GID" \) -print -quit)"
+    [ -z "$bad" ] || die "/home/$USER_NAME/$d contains entries not owned by $USER_UIDGID (first: $bad)"
 done
 
 check_service_enabled "display-manager.service" "greetd.service"

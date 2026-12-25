@@ -8,9 +8,10 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="${REPO_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 # shellcheck source=lib/common.sh
 source "$REPO_ROOT/lib/common.sh"
+load_versions
 
 require_root
-require_cmd parted mkfs.vfat mkfs.ext4 losetup rsync truncate depmod
+require_cmd parted mkfs.vfat mkfs.ext4 losetup rsync truncate depmod python3
 
 BOARD="${BOARD:-rdk-x5}"
 PROFILE="${PROFILE:-desktop}"
@@ -18,11 +19,10 @@ WORK_DIR="${WORK_DIR:-$REPO_ROOT/work}"
 OUT_DIR="${OUT_DIR:-$REPO_ROOT/out}"
 KERNEL_OUT="${KERNEL_OUT:-$OUT_DIR/kernel}"
 ROOTFS="${ROOTFS:-$WORK_DIR/$PROFILE/rootfs}"
-IMG="${IMG:-$OUT_DIR/images/$BOARD-${DEBIAN_SUITE:-trixie}-$PROFILE.img}"
+IMG="${IMG:-$OUT_DIR/images/$BOARD-${DEBIAN_SUITE}-$PROFILE.img}"
 PRIMARY_DTB="${PRIMARY_DTB:-x5-rdk-v1p0.dtb}"
 IMAGE_P1_MB="${IMAGE_P1_MB:-256}"
 IMAGE_HEADROOM_MB="${IMAGE_HEADROOM_MB:-1024}"
-MESA_VERSION="${MESA_VERSION:-26.3.3}"
 
 [ -f "$KERNEL_OUT/Image" ] || die "missing kernel: $KERNEL_OUT/Image"
 [ -d "$KERNEL_OUT/dtbs" ] || die "missing dtbs dir: $KERNEL_OUT/dtbs"
@@ -30,6 +30,19 @@ MESA_VERSION="${MESA_VERSION:-26.3.3}"
 [ -f "$KERNEL_OUT/dtbs/$PRIMARY_DTB" ] || die "$PRIMARY_DTB not found in $KERNEL_OUT/dtbs"
 [ -f "$ROOTFS/etc/debian_version" ] || die "rootfs not bootstrapped: $ROOTFS"
 [ -s "$ROOTFS/boot/boot.scr" ] || die "missing or empty $ROOTFS/boot/boot.scr"
+
+ROOTFS_META="$ROOTFS/etc/rdk-x5-rootfs.json"
+[ -f "$ROOTFS_META" ] || die "rootfs metadata missing: $ROOTFS_META"
+actual_board="$(json_get "$ROOTFS_META" board)" || die "invalid rootfs metadata: $ROOTFS_META"
+actual_profile="$(json_get "$ROOTFS_META" profile)" || die "invalid rootfs metadata: $ROOTFS_META"
+actual_mesa_version="$(json_get "$ROOTFS_META" mesa_version)" || die "invalid rootfs metadata: $ROOTFS_META"
+bootstrap_sha256="$(json_get "$ROOTFS_META" bootstrap_sha256)" || die "invalid rootfs metadata: $ROOTFS_META"
+[ "$actual_board" = "$BOARD" ] \
+    || die "rootfs board mismatch: expected '$BOARD', got '$actual_board'"
+[ "$actual_profile" = "$PROFILE" ] \
+    || die "rootfs profile mismatch: expected '$PROFILE', got '$actual_profile'"
+[ "$actual_mesa_version" = "$MESA_VERSION" ] \
+    || die "rootfs Mesa version mismatch: expected '$MESA_VERSION', got '$actual_mesa_version'"
 
 mapfile -t KVER_DIRS < <(find "$KERNEL_OUT/modules/lib/modules" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort)
 [ "${#KVER_DIRS[@]}" -ge 1 ] || die "no kernel modules directory under $KERNEL_OUT/modules/lib/modules"
@@ -117,16 +130,14 @@ for kver in "${KVER_DIRS[@]}"; do
     [ -s "$MNT/lib/modules/$kver/modules.dep" ] || die "modules.dep missing for $kver"
 done
 
-if [ -f "$MNT/etc/rdk-x5-rootfs.env" ]; then
-    # shellcheck disable=SC1091
-    source "$MNT/etc/rdk-x5-rootfs.env"
-fi
-
 MANIFEST_DST="$MNT/etc/rdk-x5-build-manifest.txt"
 {
     echo "image_packed_utc=$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
     echo "image_board=${BOARD}"
     echo "image_profile=${PROFILE}"
+    if [ -n "$bootstrap_sha256" ]; then
+        echo "image_bootstrap_sha256=${bootstrap_sha256}"
+    fi
     if [ -d "$REPO_ROOT/.git" ]; then
         T_SHA="$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
         T_DIRTY=""

@@ -5,10 +5,10 @@
 #
 # Boot flow:
 #   1. greetd starts [initial_session] exactly once per boot (tracked by its
-#      runfile in /run) -> auto-login sunrise straight into the desktop.
+#      runfile in /run) -> auto-login the configured board user straight into the desktop.
 #   2. When that session ends (desktop exit / logout), greetd starts
 #      [default_session] instead -> tuigreet greeter on VT1; log in again
-#      with the sunrise password to return to the desktop.
+#      with the configured board user password to return to the desktop.
 
 [terminal]
 vt = 1
@@ -18,7 +18,7 @@ source_profile = true
 
 [initial_session]
 command = "/usr/local/bin/rdk-desktop-session"
-user = "sunrise"
+user = "@BOARD_USER@"
 
 # Debian's greetd package creates the "_greetd" system user; tuigreet is a
 # console (TUI) greeter and needs neither DRM nor input device access.
