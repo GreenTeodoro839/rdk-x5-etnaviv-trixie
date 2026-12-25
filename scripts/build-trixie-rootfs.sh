@@ -630,12 +630,15 @@ chmod 0644 "$ROOTFS/etc/environment"
 
 # ---------------------------------------------------------------------------
 # 7c. Optional desktop stack (DESKTOP=1): labwc 0.20.2 + Raspberry Pi Wayland
-#     shell (wf-panel-pi / pcmanfm-pi / PiXtrix) + wayvnc + greetd
+#     shell (wf-panel-pi / pcmanfm-pi / PiXtrix) + wayvnc 0.10.x + greetd
 #
-# Debian Trixie packages provide wayvnc (0.9.1-1, NOT RPi's 0.10.2 which pulls
-# raspi-config), chromium, Mesa and everything outside the strict pin allowlist
-# in /etc/apt/preferences.d/20-raspberrypi. No Xorg server is installed
-# (X11 needs are served by Xwayland). Zero Xfce components remain.
+# Strict pin allowlist in /etc/apt/preferences.d/20-raspberrypi pulls labwc
+# 0.20.2, libwlroots-0.20, the RPi desktop shell, and RPi's wayvnc 0.10.x
+# (+ libneatvnc1 / libaml1 + RPi ffmpeg 8:7.1.6 runtime libs; wayvnc's unused
+# raspi-config dependency is satisfied by an empty Provides virtual package)
+# while keeping Mesa, chromium, greetd and everything else pure Debian Trixie.
+# No Xorg server is installed (X11 needs are served by Xwayland). Zero Xfce
+# components remain.
 # ---------------------------------------------------------------------------
 if [ "$DESKTOP" = 1 ]; then
     log "DESKTOP=1: configuring allowlisted Raspberry Pi APT repository ..."
@@ -673,9 +676,69 @@ if [ "$DESKTOP" = 1 ]; then
     in_chroot apt-get autoremove --purge -y
     rm -rf "$ROOTFS/etc/xdg/xfce4" "$ROOTFS/home/sunrise/.config/xfce4"
 
-    # Never let an apt/dpkg hold block labwc/libdrm/libxkbcommon upgrades.
-    in_chroot apt-mark unhold labwc libwlroots-0.20 libdrm2 libdrm-common libxkbcommon0 \
+    # Never let an apt/dpkg hold block labwc/libdrm/libxkbcommon/wayvnc upgrades.
+    in_chroot apt-mark unhold labwc libwlroots-0.20 libdrm2 libdrm-common libxkbcommon0 wayvnc \
         >/dev/null 2>&1 || true
+
+    # Migrate away from older custom Debian-0.9.1 wayvnc glue on reused rootfs:
+    # remove /etc/systemd/system/wayvnc*.service (which would mask the package
+    # units in /usr/lib/systemd/system/), old wants symlinks, libexec helpers,
+    # and the pre-0.10 /etc/pam.d/wayvnc so dpkg installs RPi wayvnc's
+    # pam_allow_desktopuser.so conffile cleanly instead of keeping the old file
+    # under --force-confold.
+    rm -f "$ROOTFS/etc/systemd/system/wayvnc.service" \
+        "$ROOTFS/etc/systemd/system/wayvnc-control.service" \
+        "$ROOTFS/etc/systemd/system/wayvnc-generate-keys.service" \
+        "$ROOTFS/etc/systemd/system/multi-user.target.wants/wayvnc.service" \
+        "$ROOTFS/etc/systemd/system/wayvnc.service.wants/wayvnc-control.service" \
+        "$ROOTFS/usr/local/libexec/wayvnc-control" \
+        "$ROOTFS/usr/local/libexec/wayvnc-generate-keys"
+    if [ -f "$ROOTFS/etc/pam.d/wayvnc" ] \
+            && ! grep -q 'pam_allow_desktopuser.so' "$ROOTFS/etc/pam.d/wayvnc"; then
+        rm -f "$ROOTFS/etc/pam.d/wayvnc"
+    fi
+    if [ -f "$ROOTFS/usr/lib/sysusers.d/vnc.conf" ] \
+            && ! in_chroot dpkg -S /usr/lib/sysusers.d/vnc.conf >/dev/null 2>&1; then
+        rm -f "$ROOTFS/usr/lib/sysusers.d/vnc.conf"
+    fi
+
+    # Satisfy RPi wayvnc's unused `Depends: raspi-config` (only referenced by
+    # /usr/sbin/wayvnc-run.sh, which our systemd drop-in overrides) via a tiny
+    # 0-file Debian virtual package so raspi-config / raspi-utils-core are never
+    # installed and apt/dpkg stay 100% consistent across future upgrades.
+    if [ "$(in_chroot dpkg-query -W -f='${Status}\n' rdk-wayvnc-no-raspi-config 2>/dev/null || true)" != "install ok installed" ]; then
+        log "Installing empty virtual package rdk-wayvnc-no-raspi-config (Provides: raspi-config) ..."
+        DUMMY_DIR="$(mktemp -d "$ROOTFS/tmp/rdk-dummy.XXXXXX")"
+        mkdir -p "$DUMMY_DIR/DEBIAN"
+        chmod 0755 "$DUMMY_DIR" "$DUMMY_DIR/DEBIAN"
+        cat > "$DUMMY_DIR/DEBIAN/control" <<'EOF_DUMMY'
+Package: rdk-wayvnc-no-raspi-config
+Version: 1.0
+Section: misc
+Priority: optional
+Architecture: all
+Multi-Arch: foreign
+Provides: raspi-config (= 99999999+1)
+Maintainer: RDK X5 Desktop <root@localhost>
+Description: Dummy package satisfying RPi wayvnc's unused raspi-config dependency
+ RPi's wayvnc Debian package depends on raspi-config solely for its Pi-specific
+ /usr/sbin/wayvnc-run.sh wrapper, which RDK X5 overrides via a systemd drop-in.
+ This empty package satisfies the dependency cleanly without installing
+ raspi-config or raspi-utils-core.
+EOF_DUMMY
+        chmod 0644 "$DUMMY_DIR/DEBIAN/control"
+        in_chroot dpkg-deb --root-owner-group --build \
+            "/tmp/$(basename "$DUMMY_DIR")" "/tmp/rdk-wayvnc-no-raspi-config.deb"
+        in_chroot dpkg -i /tmp/rdk-wayvnc-no-raspi-config.deb
+        rm -rf "$DUMMY_DIR" "$ROOTFS/tmp/rdk-wayvnc-no-raspi-config.deb"
+    fi
+    # Purge raspi-config / raspi-utils-core if previously installed on a reused rootfs.
+    mapfile -t RASPI_CFG_INSTALLED < <(in_chroot dpkg-query -W -f='${Package}\n' 2>/dev/null \
+        | grep -E '^(raspi-config|raspi-config-core|raspi-utils-core|libgpiolib0)$' || true)
+    if [ "${#RASPI_CFG_INSTALLED[@]}" -gt 0 ]; then
+        log "Purging unused raspi-config packages: ${RASPI_CFG_INSTALLED[*]}"
+        in_chroot apt-get purge -y "${RASPI_CFG_INSTALLED[@]}"
+    fi
 
     DESKTOP_PKGS=(
         # Compositor + wlroots 0.20 stack (pinned 990 from archive.raspberrypi.com).
@@ -698,7 +761,7 @@ if [ "$DESKTOP" = 1 ]; then
         lxterminal pishutdown pipanel rpcc sudopwd
         pixtrix-theme pixtrix-icons gtk2-engines-pixflat fonts-nunito-sans
         rpd-wallpaper-trixie xsettingsd
-        # Wayland compositor support / VNC / greeter (all pure Debian Trixie).
+        # VNC (wayvnc 0.10.x from RPi 990 allowlist) + Wayland tools / greeter (Debian Trixie).
         wayvnc greetd tuigreet
         wlr-randr kanshi swaybg wlrctl grim slurp wl-clipboard
         xwayland openssl dbus-user-session gpgv libglib2.0-bin
@@ -714,6 +777,7 @@ if [ "$DESKTOP" = 1 ]; then
     apt_install "${DESKTOP_PKGS[@]}"
     # Drop orphaned libraries (note: libwlroots-0.18 stays if cage still depends on it).
     in_chroot apt-get autoremove --purge -y
+    in_chroot apt-get check
 
     # RDK X5 native rpcc About plugin (upstream librpcc_about.so reads Pi-only files).
     CROSS_CC="${CROSS_CC:-aarch64-linux-gnu-gcc}"
@@ -760,10 +824,40 @@ if [ "$DESKTOP" = 1 ]; then
         "$ROOTFS/etc/default/rdk-desktop"
     install -D -o root -g root -m 0755 "$DESKTOP_SRC/bin/rdk-desktop-session" \
         "$ROOTFS/usr/local/bin/rdk-desktop-session"
-    install -D -o root -g root -m 0755 "$DESKTOP_SRC/bin/rdk-vnc" \
-        "$ROOTFS/usr/local/bin/rdk-vnc"
-    install -D -o root -g root -m 0644 "$DESKTOP_SRC/wayvnc.config" \
+    rm -f "$ROOTFS/usr/local/bin/rdk-vnc"
+
+    # RPi wayvnc 0.10.x ships native systemd units (/usr/lib/systemd/system/
+    # wayvnc*.service), /usr/sbin/wayvnc-control.py (SCM_RIGHTS fd-passing),
+    # /usr/sbin/wayvnc-generate-keys.sh, /etc/pam.d/wayvnc (with
+    # pam_allow_desktopuser.so), and /usr/lib/sysusers.d/vnc.conf. We only
+    # supply /etc/wayvnc/config and two minimal RDK X5 systemd drop-ins.
+    install -D -o root -g root -m 0644 "$DESKTOP_SRC/wayvnc/config" \
+        "$ROOTFS/etc/wayvnc/config"
+    install -D -o root -g root -m 0644 "$DESKTOP_SRC/wayvnc/wayvnc-rdk-x5.conf" \
+        "$ROOTFS/etc/systemd/system/wayvnc.service.d/rdk-x5.conf"
+    install -D -o root -g root -m 0644 "$DESKTOP_SRC/wayvnc/wayvnc-control-rdk-x5.conf" \
+        "$ROOTFS/etc/systemd/system/wayvnc-control.service.d/rdk-x5.conf"
+    rm -f "$ROOTFS/etc/wayvnc"/*.dpkg-* "$ROOTFS/etc/pam.d/wayvnc.dpkg-"*
+    for grp in shadow render video; do
+        in_chroot getent group "$grp" >/dev/null 2>&1 || in_chroot groupadd "$grp"
+    done
+    in_chroot systemd-sysusers /usr/lib/sysusers.d/vnc.conf
+    if ! in_chroot id -u vnc >/dev/null 2>&1; then
+        in_chroot useradd -r -d /nonexistent -s /usr/sbin/nologin vnc
+    fi
+    in_chroot usermod -a -G shadow,render,video vnc
+    VNC_GID="$(in_chroot id -g vnc)"
+    chown 0:"$VNC_GID" "$ROOTFS/etc/wayvnc" "$ROOTFS/etc/wayvnc/config"
+    chmod 0750 "$ROOTFS/etc/wayvnc"
+    chmod 0640 "$ROOTFS/etc/wayvnc/config"
+    # Legacy supervisor/per-user config cleanup. Never pre-generate /etc/wayvnc
+    # keys in the image: wayvnc-generate-keys.service creates per-board keys on
+    # first boot. Also remove any stale keys on a reused rootfs.
+    rm -f "$ROOTFS/etc/wayvnc"/*.pem \
         "$ROOTFS/etc/xdg/rdk-desktop/wayvnc.config"
+    rmdir "$ROOTFS/etc/xdg/rdk-desktop" 2>/dev/null || true
+    rm -rf "$ROOTFS/home/sunrise/.config/wayvnc" \
+        "$ROOTFS/home/sunrise/.local/state/rdk-vnc"
     install -D -o root -g root -m 0644 "$DESKTOP_SRC/greetd/config.toml" \
         "$ROOTFS/etc/greetd/config.toml"
     install -o root -g root -m 0644 "$DESKTOP_SRC/chromium/rdk-wayland" \
@@ -816,6 +910,21 @@ if [ "$DESKTOP" = 1 ]; then
         rm -f "$XDG_HOME/labwc/rc.xml" "$XDG_HOME/labwc/menu.xml" \
             "$XDG_HOME/labwc/environment" "$XDG_HOME/labwc/autostart" \
             "$XDG_HOME/gtk-3.0/settings.ini"
+    fi
+    # Migrate legacy per-user autostart/menu that referenced the removed rdk-vnc script.
+    if grep -q 'rdk-vnc start' "$XDG_HOME/labwc/autostart" 2>/dev/null; then
+        log "Removing legacy rdk-vnc start seed from ~sunrise/.config/labwc/autostart ..."
+        rm -f "$XDG_HOME/labwc/autostart"
+    fi
+    if grep -q 'rdk-vnc' "$XDG_HOME/labwc/menu.xml" 2>/dev/null; then
+        log "Removing legacy rdk-vnc menu seed from ~sunrise/.config/labwc/menu.xml ..."
+        rm -f "$XDG_HOME/labwc/menu.xml"
+    fi
+    # Migrate stale default wf-panel-pi seed that still included the `cpu` widget.
+    if grep -qx 'widgets_right=tray spacing2 ejecter spacing2 bluetooth spacing2 netman spacing2 volumepulse spacing2 cpu spacing2 clock' \
+            "$XDG_HOME/wf-panel-pi/wf-panel-pi.ini" 2>/dev/null; then
+        log "Removing stale cpu-widget seed from ~sunrise/.config/wf-panel-pi/wf-panel-pi.ini ..."
+        rm -f "$XDG_HOME/wf-panel-pi/wf-panel-pi.ini"
     fi
 
     install -d -o "$SUNRISE_UID" -g "$SUNRISE_GID" -m 0755 \
@@ -876,7 +985,7 @@ if [ "$DESKTOP" = 1 ]; then
 
     # --- greetd owns VT1: enable it, stop getty@tty1 from fighting it ------
     log "Enabling greetd.service and masking getty@tty1.service ..."
-    in_chroot systemctl enable greetd.service
+    in_chroot systemctl enable greetd.service wayvnc.service wayvnc-control.service
     in_chroot systemctl disable getty@tty1.service 2>/dev/null || true
     rm -f "$ROOTFS/etc/systemd/system/getty.target.wants/getty@tty1.service"
     in_chroot systemctl mask getty@tty1.service 2>/dev/null \
@@ -919,7 +1028,7 @@ done
 '
 if [ "$DESKTOP" = 1 ]; then
     in_chroot bash -c '
-for p in labwc libwlroots-0.20 wayvnc greetd tuigreet xwayland \
+for p in labwc libwlroots-0.20 wayvnc libneatvnc1 libaml1 greetd tuigreet xwayland \
          wf-panel-pi pcmanfm-pi lxterminal geany pishutdown pipanel rpcc \
          lxpolkit pipewire wireplumber; do
     v=$(dpkg-query -W -f="\${Version}" "$p" 2>/dev/null) && printf "  %-24s %s\n" "$p" "$v" || true

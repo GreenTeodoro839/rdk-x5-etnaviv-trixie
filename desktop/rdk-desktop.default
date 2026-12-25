@@ -1,7 +1,7 @@
 # RDK X5 desktop session defaults.
 # Sourced by /usr/local/bin/rdk-desktop-session (and exported into the labwc
 # autostart environment). Safe to edit at runtime; changes apply on next
-# session start (or immediately for rdk-vnc start).
+# session start.
 
 # Output mode applied to the physical HDMI output via wlr-randr at session
 # start (see desktop/labwc/autostart for the exact fallback logic):
@@ -21,11 +21,6 @@ RDK_DESKTOP_OUTPUT=HDMI-A-1
 # different resolution resize this output on the fly.
 RDK_HEADLESS_MODE=1280x720@60Hz
 
-# Start wayvnc from the labwc autostart so the desktop is reachable over VNC
-# (including fully headless boots). rdk-vnc enable/disable toggles this line.
-RDK_WAYVNC=1
-
-# VNC listen address/port (seeded into ~/.config/wayvnc/config on first
-# rdk-vnc start; afterwards the per-user config file is authoritative).
-RDK_WAYVNC_ADDR=0.0.0.0
-RDK_WAYVNC_PORT=5900
+# VNC is managed natively by systemd (wayvnc.service + wayvnc-control.service)
+# using /etc/wayvnc/config and PAM system-password auth.
+# Use `systemctl status|restart|disable wayvnc` and edit /etc/wayvnc/config.

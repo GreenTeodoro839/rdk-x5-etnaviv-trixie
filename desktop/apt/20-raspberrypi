@@ -1,15 +1,24 @@
 # Strict allowlist for archive.raspberrypi.com (trixie arm64).
 #
-# Default-deny everything from RPi so we never pull RPi's wayvnc (0.10.2
-# depends on raspi-config), mesa*, chromium*, weston, cage, linux-*,
-# firmware-* or rpd-common packages over Debian Trixie's builds.
-# Allowed packages use 990 (below Mesa's 1001 trixie-backports pin).
+# Default-deny everything from RPi so we never pull RPi's mesa*, chromium*,
+# weston, cage, linux-*, firmware-* or rpd-common packages over Debian
+# Trixie's builds. Allowed packages use 990 (below Mesa's 1001
+# trixie-backports pin).
 Package: *
 Pin: origin archive.raspberrypi.com
 Pin-Priority: -1
 
 # labwc 0.20.2 + libwlroots-0.20 stack and version-aligned libdrm/libxkbcommon.
 Package: labwc libwlroots-0.20 libdrm2 libdrm-common libdrm-etnaviv1 libdrm-amdgpu1 libdrm-tegra0 libdrm-freedreno1 libdrm-intel1 libdrm-nouveau2 libdrm-radeon1 libdrm-tests libxkbcommon0 libxkbcommon-x11-0 libliftoff0
+Pin: origin archive.raspberrypi.com
+Pin-Priority: 990
+
+# wayvnc 0.10.x + neatvnc 1.x + aml 1.x (and its RPi ffmpeg 8:7.1.6 runtime
+# libs). Uses upstream systemd units, PAM module and SCM_RIGHTS
+# wayvnc-control.py directly without Debian 0.9.1 SEGV bugs; wayvnc's unused
+# raspi-config dependency is satisfied by the empty rdk-wayvnc-no-raspi-config
+# virtual package so raspi-config / raspi-utils-core stay excluded.
+Package: wayvnc libneatvnc1 libaml1 ffmpeg libavcodec61 libavdevice61 libavfilter10 libavformat61 libavutil59 libpostproc58 libswresample5 libswscale8
 Pin: origin archive.raspberrypi.com
 Pin-Priority: 990
 

@@ -260,9 +260,4 @@ if command -v lxpolkit >/dev/null 2>&1; then
     lxpolkit >/dev/null 2>&1 &
 fi
 
-# ---------------------------------------------------------------------------
-# 4. VNC remote desktop (also covers fully headless boots).
-# ---------------------------------------------------------------------------
-if [ "${RDK_WAYVNC:-1}" = 1 ] && command -v rdk-vnc >/dev/null 2>&1; then
-    rdk-vnc start
-fi
+# VNC is managed independently by wayvnc.service + wayvnc-control.service.

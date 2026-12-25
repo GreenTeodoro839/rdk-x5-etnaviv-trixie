@@ -37,15 +37,11 @@ fi
 RDK_DESKTOP_MODE=1280x720@60Hz
 RDK_DESKTOP_OUTPUT=HDMI-A-1
 RDK_HEADLESS_MODE=1280x720@60Hz
-RDK_WAYVNC=1
-RDK_WAYVNC_ADDR=0.0.0.0
-RDK_WAYVNC_PORT=5900
 if [ -r /etc/default/rdk-desktop ]; then
     # shellcheck disable=SC1091
     . /etc/default/rdk-desktop
 fi
-export RDK_DESKTOP_MODE RDK_DESKTOP_OUTPUT RDK_HEADLESS_MODE \
-       RDK_WAYVNC RDK_WAYVNC_ADDR RDK_WAYVNC_PORT
+export RDK_DESKTOP_MODE RDK_DESKTOP_OUTPUT RDK_HEADLESS_MODE
 
 # ---------------------------------------------------------------------------
 # Static session environment
@@ -138,9 +134,7 @@ else
     done
     log "no connected display found -> HEADLESS backend (GPU: ${WLR_RENDER_DRM_DEVICE:-auto-detected render node})"
     log "virtual output NOOP-fallback at $RDK_HEADLESS_MODE"
-    if [ "$RDK_WAYVNC" = 1 ]; then
-        log "VNC will listen on ${RDK_WAYVNC_ADDR}:${RDK_WAYVNC_PORT} (seeded auth: sunrise/sunrise, change with: rdk-vnc passwd)"
-    fi
+    log "VNC is provided by wayvnc.service (wayvnc-control.service auto-attaches; PAM login as system user e.g. sunrise; status: systemctl status wayvnc)"
 fi
 
 # ---------------------------------------------------------------------------

@@ -11,14 +11,13 @@ destination in the rootfs:
 
 | Repository file | Destination (owner) |
 | --- | --- |
-| `rdk-desktop.default` | `/etc/default/rdk-desktop` (root) — mode/output/VNC knobs |
+| `rdk-desktop.default` | `/etc/default/rdk-desktop` (root) — output mode/headless fallback knobs (VNC lives in `/etc/wayvnc/config`) |
 | `bin/rdk-desktop-session` | `/usr/local/bin/rdk-desktop-session` (root) — session launcher: DRM/headless backend selection, seat handling, env exports (`XDG_CURRENT_DESKTOP=LXDE`, `XDG_MENU_PREFIX=lxde-`, `XCURSOR_THEME=PiXtrix`), execs `labwc` |
-| `bin/rdk-vnc` | `/usr/local/bin/rdk-vnc` (root) — `wayvnc` control CLI (start/stop/status/passwd/…) with a supervisor that restarts `wayvnc` after HDMI hotplug |
 | `labwc/rc.xml` | `/etc/xdg/labwc/` + seeded `~/.config/labwc/` — `<openbox_config xmlns="http://openbox.org/3.4/rc">` root (required by `librpcc_pipanel.so`'s XPath `/o:openbox_config/o:theme`; labwc 0.20.2 accepts both roots), PiXtrix theme (`cornerRadius 0`, `Nunito Sans` 11 Light), windowSwitcher icon+title, Root Left Press no-op / Right Press `root-menu`, `Super_L` smenu, terminal/file-manager/audio/Print keybinds |
 | `rpcc-about/rdk-rpcc-about.c` | cross-compiled at build time to `/usr/lib/aarch64-linux-gnu/rpcc/librpcc_about.so` (upstream binary diverted to `librpcc_about.so.rpi` under `/usr/lib/aarch64-linux-gnu/rpcc-diverted/` (outside `/usr/lib/aarch64-linux-gnu/rpcc/`, because `rpcc` loads every file in its plugin directory) via `dpkg-divert --package rdk-x5-desktop --add --rename`) — BSD-3-Clause RDK X5 Control Centre About tab reading `/sys/firmware/devicetree/base/model`, `/sys/class/socinfo/{ddr_size,ddr_type,ddr_freq,soc_name,board_id,soc_uid}`, `/etc/machine-id`, `/etc/rdk-x5-build-manifest.txt` and apt history; no compiled `.so` is committed to git |
 | `labwc/menu.xml` | `/etc/xdg/labwc/` + seeded `~/.config/labwc/` — root menu (Terminal, Chromium, File Manager, Geany, pavucontrol, Appearance via `rpcc desktop`, VNC Status, Reconfigure, `pishutdown`) |
 | `labwc/environment` | `/etc/xdg/labwc/` + seeded `~/.config/labwc/` (`LABWC_FALLBACK_OUTPUT=NOOP-fallback`, `XCURSOR_THEME=PiXtrix`, `XCURSOR_SIZE=24`, `XDG_MENU_PREFIX=lxde-`) |
-| `labwc/autostart` | `/etc/xdg/labwc/` + seeded `~/.config/labwc/` (0755, POSIX `sh`) — wlr-randr initial mode, kanshi hotplug persistence, `xsettingsd`, supervised `pcmanfm --desktop` (swaybg fallback only if `pcmanfm` missing), supervised `wf-panel-pi`, `lxpolkit`, `rdk-vnc start` |
+| `labwc/autostart` | `/etc/xdg/labwc/` + seeded `~/.config/labwc/` (0755, POSIX `sh`) — wlr-randr initial mode, kanshi hotplug persistence, `xsettingsd`, supervised `pcmanfm --desktop` (swaybg fallback only if `pcmanfm` missing), supervised `wf-panel-pi`, `lxpolkit` (VNC is managed by systemd, not autostart) |
 | `wf-panel-pi/wf-panel-pi.ini` | `/etc/xdg/wf-panel-pi/` + seeded `~/.config/wf-panel-pi/wf-panel-pi.ini` — panel widget layout (`smenu`, `launchers`, `window-list`, `tray`, `ejecter`, `bluetooth`, `netman`, `volumepulse`, `clock`; `wfplug-cpu` stays installed as an optional plugin) |
 | `pcmanfm/pcmanfm.conf`, `pcmanfm/desktop-items-0.conf` | `/etc/xdg/pcmanfm/default/` + seeded `~/.config/pcmanfm/default/` — wallpaper `sunrise.jpg` (`crop`), `Nunito Sans Light 11` desktop font, trash/mounts icons, `lxterminal` terminal, `show_wm_menu=0` |
 | `gtk/gtk-3.0-settings.ini` | `/etc/gtk-3.0/settings.ini` + seeded `~/.config/gtk-3.0/settings.ini` — PiXtrix theme/icons/cursor |
@@ -30,7 +29,9 @@ destination in the rootfs:
 | `apt/11-wayland-backports` | `/etc/apt/preferences.d/11-wayland-backports` — `libwayland-{client0,server0,cursor0,egl1}` at `990` from Debian `trixie-backports` |
 | `apt/99rpi-gpgv` | `/etc/apt/apt.conf.d/99rpi-gpgv` — `APT::Key::GPGVCommand "/usr/bin/gpgv";` (see below) |
 | `chromium/rdk-wayland` | `/etc/chromium.d/rdk-wayland` (root) — Chromium Wayland/GLES/WebGL flags |
-| `wayvnc.config` | `/etc/xdg/rdk-desktop/wayvnc.config` (root) — seed for `~/.config/wayvnc/config` |
+| `wayvnc/config` | `/etc/wayvnc/config` (root:vnc 0640, dir 0750) — dual-stack `::` port `5900`, `enable_auth=true`, `enable_pam=true`, `relax_encryption=true` |
+| `wayvnc/wayvnc-rdk-x5.conf` | `/etc/systemd/system/wayvnc.service.d/rdk-x5.conf` — drop-in over RPi `wayvnc 0.10.x`'s `wayvnc.service`: skips `wayvnc-run.sh` (`/etc/default/keyboard` & Pi-only `WAYVNC_CMA`), exports `ETNA_MESA_DEBUG=no_ts`, runs `wayvnc --detached --gpu --render-cursor` directly (`Type=simple`) |
+| `wayvnc/wayvnc-control-rdk-x5.conf` | `/etc/systemd/system/wayvnc-control.service.d/rdk-x5.conf` — waits briefly for `/run/wayvnc/wayvncctl.sock` and runs `/usr/sbin/wayvnc-control.py` under `/usr/bin/python3` (no `python-is-python3` needed) |
 | `greetd/config.toml` | `/etc/greetd/config.toml` (root) — `vt = 1`, once-per-boot auto-login, `tuigreet` fallback |
 | `polkit/50-rdk-networkmanager.rules` | `/etc/polkit-1/rules.d/50-rdk-networkmanager.rules` (root) — allows `netdev`/`sudo` members all `org.freedesktop.NetworkManager.*` actions |
 
@@ -60,9 +61,16 @@ rootfs 100% pure Debian Trixie.
   `Pin: origin archive.raspberrypi.com` / `Pin-Priority: -1`, so only packages
   in the `Pin-Priority: 990` allowlists can come from RPi. Mesa (`26.1.6`
   trixie-backports, or the local Mesa 26.3.3 overlay at pin 1001),
-  `chromium*`, `raspi-config`, `rpd-common` and **`wayvnc`** are never pulled
-  from RPi — `wayvnc` stays Debian `0.9.1-1` (RPi `wayvnc 0.10.2` pulls
-  `raspi-config`).
+  `chromium*`, `weston`, `cage`, `raspi-config*`, `raspi-utils*` and
+  `rpd-common` stay excluded / pure Debian. `wayvnc` (`0.10.2-1+rpt3`),
+  `libneatvnc1` (`1.0.4`), `libaml1` (`1.0.0`) and the matching RPi FFmpeg
+  `8:7.1.6` runtime libs are allowlisted so we avoid Debian Trixie
+  `wayvnc 0.9.1-1`'s SEGV bugs and use upstream's systemd units and
+  `SCM_RIGHTS` `wayvnc-control.py` directly; `wayvnc`'s unused
+  `Depends: raspi-config` (only referenced by `/usr/sbin/wayvnc-run.sh`,
+  which our systemd drop-in overrides) is satisfied cleanly by the 0-file
+  `rdk-wayvnc-no-raspi-config` virtual package (`Provides: raspi-config`)
+  so `apt`/`dpkg` stay 100% consistent without ever installing `raspi-config`.
 - **`libwayland*` from Debian backports**: `libwlroots-0.20` requires
   `libwayland-server0 >= 1.24` while Debian Trixie main ships `1.23.1` and
   `trixie-backports` ships `1.26.0`. `11-wayland-backports` pins only the
@@ -104,11 +112,24 @@ rootfs 100% pure Debian Trixie.
 - **Seats**: under greetd the PAM/logind seat0 session is active, so libseat
   uses systemd-logind; the launcher only forces `LIBSEAT_BACKEND=seatd`
   when there is no logind session (sunrise is in the `seatd` group).
-- **VNC auth**: `rdk-vnc start` seeds `~/.config/wayvnc/config` and
-  generates the RSA-AES key (`openssl genrsa -traditional`, PKCS#1 — the
-  only format neatvnc 0.9.1 accepts) plus a self-signed TLS certificate, so
-  TigerVNC/RealVNC/Remmina/macOS Screen Sharing clients all work
-  (`relax_encryption=true` enables the Apple DH type).
+- **VNC auth & per-board keys**: upstream `wayvnc-generate-keys.service`
+  (`/usr/sbin/wayvnc-generate-keys.sh`) generates per-board PKCS#1 RSA
+  (`ssh-keygen -m pem`) and ECDSA P-384 TLS credentials on first boot into
+  `/etc/wayvnc/` (`root:vnc 0640`). Authentication uses upstream
+  `/etc/pam.d/wayvnc` (`pam_unix.so` + `pam_allow_desktopuser.so`, via the
+  `vnc` user's `shadow` group membership); log in with a Linux account (e.g.
+  `sunrise` + its system password).
+- **Native systemd wayvnc 0.10.x lifecycle**: RPi `wayvnc 0.10.x` ships
+  `/usr/lib/systemd/system/wayvnc{,-control,-generate-keys}.service` and
+  `/usr/sbin/wayvnc-control.py`, which attaches `wayvnc` to the active `seat0`
+  desktop user's Wayland socket via `SCM_RIGHTS` (`socket.send_fds`, verified
+  by `SO_PEERCRED` — no `CAP_DAC_OVERRIDE` needed), re-attaches on `detached`
+  events, and disconnects mismatched PAM users. Only two minimal drop-ins
+  under `/etc/systemd/system/wayvnc{,-control}.service.d/rdk-x5.conf` adapt
+  it for RDK X5 (`ETNA_MESA_DEBUG=no_ts`, `--render-cursor`, skipping RPi's
+  `WAYVNC_CMA` / `/etc/default/keyboard` wrapper, and invoking `python3`).
+  Manage with `systemctl status|restart|enable|disable wayvnc` and
+  `journalctl -u wayvnc -u wayvnc-control`.
 - **GLX**: labwc keeps XWayland persistent (`xwaylandPersistence yes`); the
   Mesa 26.3.3 overlay provides `libGLX_mesa.so.0` (`-Dglx=dri`), so X11/GLX
   apps run through XWayland with hardware GL.
@@ -133,10 +154,10 @@ rootfs 100% pure Debian Trixie.
   `RDK_DESKTOP_MODE` on `RDK_DESKTOP_OUTPUT` and a `headless` profile sizing
   `NOOP-fallback`; `RDK_DESKTOP_MODE`/`RDK_HEADLESS_MODE` are validated as
   `WxH[@refresh]` (or `native`) before reaching kanshi or `wlr-randr`.
-- **`rdk-vnc` supervisor recovery**: `rdk-vnc start` launches `wayvnc` under
-  a detached supervisor that restarts it after HDMI hotplug kills it (1s
-  backoff doubling up to 5s, reset after ≥10s uptime) and exits when the
-  compositor socket disappears or changes.
+- **Hotplug / compositor restart recovery**: with `--detached`, wayvnc
+  survives compositor disconnects and emits `detached`; `wayvnc-control`
+  catches that event and re-attaches once a Wayland socket reappears (1s
+  retry). HDMI hotplug output recreation no longer kills the VNC server.
 - **GTK3 SVG icons (`librsvg2-common`)**: provides the gdk-pixbuf SVG loader
   (`libpixbufloader_svg.so` + `image/svg+xml` in `loaders.cache`) so PiXtrix
   SVG icons render in menus and panel widgets.

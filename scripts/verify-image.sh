@@ -126,6 +126,14 @@ if [ "$DESKTOP" = 1 ]; then
         /usr/bin/wlr-randr /usr/bin/kanshi /usr/bin/swaybg /usr/bin/wlrctl \
         /usr/bin/grim /usr/bin/slurp /usr/bin/tuigreet \
         /usr/lib/systemd/system/greetd.service \
+        /usr/lib/systemd/system/wayvnc.service \
+        /usr/lib/systemd/system/wayvnc-control.service \
+        /usr/lib/systemd/system/wayvnc-generate-keys.service \
+        /usr/sbin/wayvnc-control.py \
+        /usr/sbin/wayvnc-generate-keys.sh \
+        /lib/security/pam_allow_desktopuser.so \
+        /etc/pam.d/wayvnc \
+        /usr/lib/sysusers.d/vnc.conf \
         /usr/lib/aarch64-linux-gnu/rpcc/librpcc_pipanel.so \
         /usr/lib/aarch64-linux-gnu/rpcc/librpcc_wf-panel-pi.so \
         /usr/lib/aarch64-linux-gnu/wf-panel-pi/libsmenu.so \
@@ -163,8 +171,8 @@ if [ "$DESKTOP" = 1 ]; then
     echo "      pcmanfm-pi, lxterminal, geany, pishutdown, rpcc + pipanel plugin, lxpolkit,"
     echo "      xsettingsd, PiXtrix theme/icons/cursors, rpd-wallpaper, lxde-applications.menu"
 
-    # dpkg status checks: labwc 0.20.x and Debian wayvnc 0.9.1-1 (not RPi's
-    # 0.10.x which drags in raspi-config), and zero Xfce packages installed.
+    # dpkg status checks: labwc 0.20.x, RPi wayvnc 0.10.x (+ libneatvnc1 /
+    # libaml1), and zero Xfce packages installed.
     dpkg_status_field() {
         awk -v pkg="$1" -v fld="$2" '
             $1 == "Package:" && $2 == pkg { in_pkg=1; next }
@@ -191,10 +199,25 @@ if [ "$DESKTOP" = 1 ]; then
     WAYVNC_VER="$(dpkg_status_field wayvnc Version)"
     dpkg_status_installed wayvnc || die "wayvnc is not installed in dpkg status"
     case "$WAYVNC_VER" in
-        0.9.1-1*) ;;
-        *) die "wayvnc version is '$WAYVNC_VER', expected Debian 0.9.1-1 (RPi wayvnc must never be pulled)" ;;
+        0.10.*) ;;
+        *) die "wayvnc version is '$WAYVNC_VER', expected RPi 0.10.x" ;;
     esac
-    for p in raspi-config rpd-common pcmanfm \
+    NEATVNC_VER="$(dpkg_status_field libneatvnc1 Version)"
+    dpkg_status_installed libneatvnc1 || die "libneatvnc1 is not installed"
+    case "$NEATVNC_VER" in
+        1.0.*) ;;
+        *) die "libneatvnc1 version is '$NEATVNC_VER', expected 1.0.x" ;;
+    esac
+    AML_VER="$(dpkg_status_field libaml1 Version)"
+    dpkg_status_installed libaml1 || die "libaml1 is not installed"
+    case "$AML_VER" in
+        1.0.*) ;;
+        *) die "libaml1 version is '$AML_VER', expected 1.0.x" ;;
+    esac
+    dpkg_status_installed rdk-wayvnc-no-raspi-config \
+        || die "rdk-wayvnc-no-raspi-config dummy provider is not installed"
+    for p in raspi-config raspi-config-core raspi-utils-core libgpiolib0 \
+             rpd-common pcmanfm \
              xfce4-panel xfce4-terminal xfce4-settings thunar mousepad exo-utils xfconf \
              network-manager-applet nm-connection-editor; do
         if dpkg_status_installed "$p"; then
@@ -206,8 +229,8 @@ if [ "$DESKTOP" = 1 ]; then
         /^Status: install ok installed$/ && pkg ~ /^(xfce4|libxfce4|libxfconf|xfconf|libgarcon|libthunarx|thunar|mousepad|libmousepad|libexo-|exo-utils)/ { print pkg }
     ' "$MNT/var/lib/dpkg/status")"
     [ -z "$XFCE_LEFT" ] || die "leftover Xfce packages still installed: $XFCE_LEFT"
-    echo "  OK: dpkg versions: labwc=$LABWC_VER, libwlroots-0.20=$WLROOTS_VER, wayvnc=$WAYVNC_VER (Debian)"
-    echo "      no raspi-config / rpd-common / pcmanfm conflict / Xfce packages installed"
+    echo "  OK: dpkg versions: labwc=$LABWC_VER, libwlroots-0.20=$WLROOTS_VER, wayvnc=$WAYVNC_VER, libneatvnc1=$NEATVNC_VER, libaml1=$AML_VER"
+    echo "      no raspi-config* / raspi-utils-core / rpd-common / pcmanfm conflict / Xfce packages installed"
 
     # Xfce binaries, system configs and user configs must be completely gone.
     for p in /usr/bin/xfce4-panel /usr/bin/xfce4-terminal /usr/bin/thunar \
@@ -218,10 +241,10 @@ if [ "$DESKTOP" = 1 ]; then
     echo "  OK: zero Xfce binaries, /etc/xdg/xfce4 or sunrise Xfce configs remain"
 
     # RDK scripts and system-wide desktop config files match repository byte-for-byte.
-    for f in bin/rdk-desktop-session bin/rdk-vnc; do
-        cmp -s "$MNT/usr/local/$f" "$REPO_ROOT/desktop/$f" \
-            || die "desktop/$f mismatch (image vs repository)"
-    done
+    cmp -s "$MNT/usr/local/bin/rdk-desktop-session" "$REPO_ROOT/desktop/bin/rdk-desktop-session" \
+        || die "desktop/bin/rdk-desktop-session mismatch (image vs repository)"
+    [ ! -e "$MNT/usr/local/bin/rdk-vnc" ] \
+        || die "legacy /usr/local/bin/rdk-vnc must not exist (removed in favor of native systemd wayvnc)"
     while IFS=' ' read -r src dst; do
         [ -n "$src" ] || continue
         cmp -s "$MNT/$dst" "$REPO_ROOT/desktop/$src" \
@@ -233,7 +256,9 @@ labwc/environment etc/xdg/labwc/environment
 labwc/autostart etc/xdg/labwc/autostart
 rdk-desktop.default etc/default/rdk-desktop
 chromium/rdk-wayland etc/chromium.d/rdk-wayland
-wayvnc.config etc/xdg/rdk-desktop/wayvnc.config
+wayvnc/config etc/wayvnc/config
+wayvnc/wayvnc-rdk-x5.conf etc/systemd/system/wayvnc.service.d/rdk-x5.conf
+wayvnc/wayvnc-control-rdk-x5.conf etc/systemd/system/wayvnc-control.service.d/rdk-x5.conf
 greetd/config.toml etc/greetd/config.toml
 polkit/50-rdk-networkmanager.rules etc/polkit-1/rules.d/50-rdk-networkmanager.rules
 apt/raspberrypi-archive-keyring.gpg usr/share/keyrings/raspberrypi-archive-keyring.gpg
@@ -252,8 +277,8 @@ EOF_CMP
     echo "      raspi.sources / pin files / keyring / 99rpi-gpgv and polkit rule match repository"
 
     # APT pin policy sanity: default RPi pin must be -1, preferences files must
-    # not use C++ '//' comments (apt_preferences(5) rejects them), and wayvnc
-    # must NOT be in the 990 whitelist.
+    # not use C++ '//' comments (apt_preferences(5) rejects them), wayvnc must
+    # be allowlisted, and mesa/chromium/rpd-common must never be allowlisted.
     for pref in "$MNT/etc/apt/preferences.d/20-raspberrypi" \
                 "$MNT/etc/apt/preferences.d/11-wayland-backports"; do
         if grep -q '^[[:space:]]*//' "$pref"; then
@@ -262,8 +287,10 @@ EOF_CMP
     done
     grep -q 'Pin-Priority: -1' "$MNT/etc/apt/preferences.d/20-raspberrypi" \
         || die "20-raspberrypi lacks default Pin-Priority: -1"
-    if grep -E '^Package:.*\bwayvnc\b' "$MNT/etc/apt/preferences.d/20-raspberrypi"; then
-        die "wayvnc must not be pinned from archive.raspberrypi.com"
+    grep -qE '^Package:.*\bwayvnc\b' "$MNT/etc/apt/preferences.d/20-raspberrypi" \
+        || die "wayvnc 0.10.x must be allowlisted in 20-raspberrypi"
+    if grep -E '^Package:.*\b(mesa|chromium|rpd-common|raspi-config|raspi-utils)\b' "$MNT/etc/apt/preferences.d/20-raspberrypi"; then
+        die "mesa/chromium/rpd-common/raspi-config must never be pinned from archive.raspberrypi.com"
     fi
     grep -qx '\[\*\]' "$MNT/etc/xdg/pcmanfm/default/desktop-items-0.conf" \
         || die "desktop-items-0.conf must use the [*] section header for pcmanfm-pi"
@@ -281,6 +308,8 @@ EOF_CMP
     [ -d "$MNT/home/sunrise/Desktop" ] || die "/home/sunrise/Desktop directory missing"
     cmp -s "$MNT/home/sunrise/.config/labwc/rc.xml" "$REPO_ROOT/desktop/labwc/rc.xml" \
         || die "/home/sunrise/.config/labwc/rc.xml missing or diverged from repository"
+    cmp -s "$MNT/home/sunrise/.config/wf-panel-pi/wf-panel-pi.ini" "$REPO_ROOT/desktop/wf-panel-pi/wf-panel-pi.ini" \
+        || die "/home/sunrise/.config/wf-panel-pi/wf-panel-pi.ini missing or diverged from repository"
     grep -q '^LABWC_FALLBACK_OUTPUT=NOOP-fallback' "$MNT/home/sunrise/.config/labwc/environment" \
         || die "LABWC_FALLBACK_OUTPUT=NOOP-fallback missing from labwc environment"
     grep -q '^gtk-theme-name=PiXtrix' "$MNT/home/sunrise/.config/gtk-3.0/settings.ini" \
@@ -294,6 +323,9 @@ EOF_CMP
         grep -q pcmanfm "$f" || die "$f does not start pcmanfm"
         if grep -Eq 'xfce4-panel|nm-applet' "$f"; then
             die "$f still references legacy xfce4-panel or nm-applet"
+        fi
+        if grep -q 'rdk-vnc start' "$f"; then
+            die "$f still starts legacy rdk-vnc supervisor (VNC is managed by systemd now)"
         fi
     done
 
@@ -354,12 +386,47 @@ EOF_PY
         || die "getty@tty1.service is not masked with /dev/null"
     echo "  OK: greetd enabled (display-manager.service) and getty@tty1 masked"
 
-    # Headless/VNC support: Chromium wayland flags + wayvnc seed keys present.
+    # Headless/VNC support: Chromium wayland flags + RPi wayvnc 0.10.x PAM + drop-ins.
     grep -q -- '--ozone-platform=wayland' "$MNT/etc/chromium.d/rdk-wayland" \
         || die "/etc/chromium.d/rdk-wayland lacks --ozone-platform=wayland"
-    grep -q '^enable_auth=true' "$MNT/etc/xdg/rdk-desktop/wayvnc.config" \
-        || die "wayvnc seed config lacks enable_auth=true"
-    echo "  OK: Chromium Wayland flags + wayvnc auth seed"
+    grep -q '^enable_pam=true' "$MNT/etc/wayvnc/config" \
+        || die "/etc/wayvnc/config lacks enable_pam=true"
+    grep -q '^relax_encryption=true' "$MNT/etc/wayvnc/config" \
+        || die "/etc/wayvnc/config lacks relax_encryption=true"
+    grep -q 'pam_allow_desktopuser.so' "$MNT/etc/pam.d/wayvnc" \
+        || die "/etc/pam.d/wayvnc missing pam_allow_desktopuser.so (stale pre-0.10 conffile?)"
+    for key in rsa_key.pem tls_key.pem tls_cert.pem; do
+        [ ! -e "$MNT/etc/wayvnc/$key" ] \
+            || die "/etc/wayvnc/$key must NOT be pre-generated in image (per-board first boot generates it)"
+    done
+    for legacy in \
+        /etc/xdg/rdk-desktop/wayvnc.config \
+        /etc/systemd/system/wayvnc.service \
+        /etc/systemd/system/wayvnc-control.service \
+        /etc/systemd/system/wayvnc-generate-keys.service \
+        /usr/local/libexec/wayvnc-control \
+        /usr/local/libexec/wayvnc-generate-keys; do
+        [ ! -e "$MNT$legacy" ] \
+            || die "legacy custom wayvnc file still present: $legacy"
+    done
+    if grep -q 'rdk-vnc' "$MNT/etc/xdg/labwc/menu.xml" "$MNT/home/sunrise/.config/labwc/menu.xml"; then
+        die "labwc menu.xml still references removed rdk-vnc command"
+    fi
+    grep -q '^vnc:' "$MNT/etc/passwd" || die "vnc user missing from /etc/passwd"
+    for grp in shadow render video; do
+        awk -F: -v g="$grp" -v u=vnc \
+            '$1==g {n=split($4,a,","); for(i=1;i<=n;i++) if(a[i]==u) found=1} END{exit !found}' \
+            "$MNT/etc/group" || die "user vnc missing from group $grp in /etc/group"
+    done
+    [ -L "$MNT/etc/systemd/system/multi-user.target.wants/wayvnc.service" ] \
+        || die "wayvnc.service is not enabled in multi-user.target.wants"
+    [ "$(readlink "$MNT/etc/systemd/system/multi-user.target.wants/wayvnc.service")" = "/usr/lib/systemd/system/wayvnc.service" ] \
+        || die "wayvnc.service symlink does not target /usr/lib/systemd/system/wayvnc.service"
+    [ -L "$MNT/etc/systemd/system/wayvnc.service.wants/wayvnc-control.service" ] \
+        || die "wayvnc-control.service is not enabled in wayvnc.service.wants"
+    [ "$(readlink "$MNT/etc/systemd/system/wayvnc.service.wants/wayvnc-control.service")" = "/usr/lib/systemd/system/wayvnc-control.service" ] \
+        || die "wayvnc-control.service symlink does not target /usr/lib/systemd/system/wayvnc-control.service"
+    echo "  OK: Chromium Wayland flags + RPi wayvnc 0.10.x (PAM + pam_allow_desktopuser, drop-ins, enabled units, per-boot keys)"
 
     # GTK3 SVG icon fix: librsvg2-common provides the gdk-pixbuf SVG loader
     # (Debian trixie names it libpixbufloader_svg.so) and registers

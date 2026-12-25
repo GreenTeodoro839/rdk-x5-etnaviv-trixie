@@ -54,9 +54,6 @@
     <item label="Appearance">
       <action name="Execute" command="rpcc desktop" />
     </item>
-    <item label="VNC Status">
-      <action name="Execute" command="lxterminal -e sh -c 'rdk-vnc status; read -r _'" />
-    </item>
 
     <separator />
 

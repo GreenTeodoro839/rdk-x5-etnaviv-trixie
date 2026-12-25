@@ -28,9 +28,8 @@
 │   ├── verify-image.sh          # 只读 loop 挂载逐项校验镜像与仓库/KERNEL_OUT 逐字节一致（含桌面栈与 libGLX）
 │   └── deploy-board.sh          # 仅从 KERNEL_OUT 与仓库部署到开发板，不手传临时文件
 ├── desktop/                     # labwc 0.20.2 + 树莓派 Wayland 桌面壳 + wayvnc + greetd 配置模板（DESKTOP=1 时安装）
-│   ├── rdk-desktop.default      # -> /etc/default/rdk-desktop（输出模式 / VNC 开关）
+│   ├── rdk-desktop.default      # -> /etc/default/rdk-desktop（输出模式 / Headless 虚拟输出分辨率）
 │   ├── bin/rdk-desktop-session  # -> /usr/local/bin（DRM/headless 后端选择 + 会话环境 + exec labwc）
-│   ├── bin/rdk-vnc              # -> /usr/local/bin（wayvnc start/stop/status/passwd/enable/disable/logs）
 │   ├── labwc/                   # rc.xml / menu.xml / environment / autostart -> /etc/xdg/labwc + ~/.config/labwc
 │   ├── apt/                     # RPi 源 GPG key、DEB822 raspi.sources、白名单 pin、backports libwayland pin、gpgv 配置
 │   ├── wf-panel-pi/             # wf-panel-pi.ini（面板布局）-> /etc/xdg/wf-panel-pi + ~/.config/wf-panel-pi
@@ -39,7 +38,7 @@
 │   ├── xsettingsd/              # xsettingsd.conf -> /etc/xsettingsd + ~/.config/xsettingsd
 │   ├── glib-schemas/            # 10_rdk-desktop.gschema.override（PiXtrix 接口默认值）
 │   ├── chromium/rdk-wayland     # -> /etc/chromium.d/rdk-wayland（Chromium Wayland/GLES/WebGL 旗标）
-│   ├── wayvnc.config            # -> /etc/xdg/rdk-desktop/wayvnc.config（用户 ~/.config/wayvnc/config 种子）
+│   ├── wayvnc/                  # /etc/wayvnc/config + 极简 wayvnc/wayvnc-control systemd drop-in（直用 RPi wayvnc 0.10.x 原生服务）
 │   └── greetd/config.toml       # -> /etc/greetd/config.toml（VT1 自动登录 + tuigreet 登录回退）
 ├── mesa/
 │   ├── Dockerfile               # Debian Trixie 多架构交叉编译环境（含 wayland-protocols 1.49）
@@ -136,9 +135,11 @@ RDK_MODE=1920x1080@60Hz ~/rdk-wayland/verify bands
 **软件源与严格 APT 白名单 pin**：`DESKTOP=1` 才会写入 `archive.raspberrypi.com`
 （`desktop/apt/raspi.sources` DEB822 + `Signed-By` 固定 keyring）与
 `20-raspberrypi` pin（默认 `Package: *` 优先级 `-1`，仅白名单内的 `labwc 0.20.2`、
-`libwlroots-0.20`、面板插件、`pcmanfm-pi`、`PiXtrix` 等包以 `990` 放行）。`wayvnc`
-固定使用 Debian Trixie 的 `0.9.1-1`（绝不拉取 RPi 的 `wayvnc 0.10.x`，避免拖入
-`raspi-config`），`mesa*`、`chromium*` 同样保持 Debian backports/本地 overlay 来源；
+`libwlroots-0.20`、`wayvnc 0.10.x`（及 `libneatvnc1`/`libaml1`/配套 FFmpeg `8:7.1.6`）、
+面板插件、`pcmanfm-pi`、`PiXtrix` 等包以 `990` 放行）。`wayvnc` 未使用的 `raspi-config`
+依赖通过 0 文件虚拟包 `rdk-wayvnc-no-raspi-config`（`Provides: raspi-config`）满足，
+不安装任何 `raspi-config`/`raspi-utils` 包且保持 `apt`/`dpkg` 依赖完全一致；
+`mesa*`、`chromium*`、`rpd-common`、`raspi-config*` 均保持屏蔽/Debian 原源；
 `libwayland*` 通过 `11-wayland-backports` 单独从 Debian `trixie-backports`（`1.26.0`）
 以 `990` 满足 `libwlroots-0.20` 版本要求。另外 Debian Trixie 默认的 `sqv` 会因 2026-02-01
 后的 SHA-1 自签策略拒绝 RPi 签名密钥，故 `99rpi-gpgv` 指定 APT 使用 `/usr/bin/gpgv`
@@ -164,23 +165,22 @@ RDK_MODE=1920x1080@60Hz ~/rdk-wayland/verify bands
 创建 1280x720@60Hz 虚拟输出（etnaviv 渲染节点仍被 wlroots gles2 正常使用，VNC 画面
 仍是 GPU 合成），wayvnc 照常工作——插着网线不接显示器也能远程进桌面。
 
-**wayvnc 远程桌面**：面板/桌面菜单里的 Chromium、终端等都可直接使用；VNC 由
-`rdk-vnc` 管理（SSH 里也可用，自动探测当前 `WAYLAND_DISPLAY`）：
+**wayvnc 远程桌面**：直接采用树莓派 Trixie 源的 **`wayvnc 0.10.2` + `libneatvnc1 1.0.4` + `libaml1 1.0.0`** 及其原生 systemd 服务（`/usr/lib/systemd/system/wayvnc{,-control,-generate-keys}.service`、`/usr/sbin/wayvnc-control.py`、`/etc/pam.d/wayvnc` + `pam_allow_desktopuser.so`），彻底摆脱 Debian 0.9.1-1 的控制协议 SEGV 问题与自维护胶水脚本。开机由 `wayvnc-generate-keys.service` 首次生成独立密钥（`/etc/wayvnc/*.pem`，不预置进镜像）；`wayvnc.service` 通过极简 RDK X5 drop-in（`/etc/systemd/system/wayvnc.service.d/rdk-x5.conf`）设置 `ETNA_MESA_DEBUG=no_ts` 并直接运行 `wayvnc --detached --gpu --render-cursor`（跳过树莓派专用的 `WAYVNC_CMA` 与 `/etc/default/keyboard` 包装脚本）；`wayvnc-control.service` 以 `SCM_RIGHTS` fd 传递方式附着到活跃桌面用户的 Wayland socket（无需 `CAP_DAC_OVERRIDE`），HDMI 热插拔/合成器重启后自动重新附着。
+
+VNC 登录启用 **PAM 系统账号密码认证**（如用户 `sunrise` 及其系统密码，可用 `passwd`
+修改）。默认双栈监听 `::` 端口 `5900`（IPv4/IPv6 均可连，改 `/etc/wayvnc/config` 后
+`sudo systemctl restart wayvnc`）。同时启用 **RSA-AES**（PKCS#1）与 **VeNCrypt/TLS**
+并开放 `relax_encryption`：TigerVNC、RealVNC、Remmina、noVNC 及 macOS「屏幕共享」均可连接。
 
 ```bash
-rdk-vnc status                 # 查看 VNC 地址/端口/凭据/在线客户端
-rdk-vnc start                   # 首次启动会自动生成 RSA + 自签 TLS 密钥
-rdk-vnc passwd                  # 修改 VNC 用户名/密码（默认 sunrise/sunrise）
-rdk-vnc restart                 # 修改配置后重启生效
-rdk-vnc logs -f                 # 跟踪 wayvnc 日志
-rdk-vnc disable                 # /etc/default/rdk-desktop 中 RDK_WAYVNC=0（需 sudo）
+systemctl status wayvnc wayvnc-control        # 查看 systemd 常驻服务状态
+sudo wayvncctl -S /run/wayvnc/wayvncctl.sock output-list   # 查看当前抓帧输出
+sudo wayvncctl -S /run/wayvnc/wayvncctl.sock client-list   # 查看在线客户端
+sudo systemctl restart wayvnc                 # 修改 /etc/wayvnc/config 后重启生效
+passwd                                        # 修改系统密码（PAM 即时同步到 VNC）
+journalctl -u wayvnc -u wayvnc-control -f     # 跟踪 VNC 日志
+sudo systemctl disable --now wayvnc wayvnc-control         # 关闭并禁用 VNC
 ```
-
-VNC 端口默认 `0.0.0.0:5900`（`/etc/default/rdk-desktop` 可改）。认证/加密同时启用
-**RSA-AES**（PKCS#1 私钥，`openssl genrsa -traditional` 首次自动生成）与
-**VeNCrypt/TLS**（自签证书，首次自动生成），并开放 Apple DH：TigerVNC、RealVNC、
-Remmina、noVNC 以及 macOS「屏幕共享」均可直接连接；`NOOP-` 前缀的虚拟输出还允许
-VNC 客户端按自身分辨率动态调整远程桌面尺寸。
 
 **GLX / X11 兼容**：labwc 常驻 XWayland（`<xwaylandPersistence>yes</xwaylandPersistence>`），
 配合 Mesa 26.3.3 overlay 的 `libGLX_mesa.so.0`（`-Dglx=dri`），X11/GLX 应用经
