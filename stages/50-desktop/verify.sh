@@ -18,7 +18,7 @@ for f in \
     /usr/bin/geany /usr/bin/pishutdown /usr/bin/rpcc /usr/bin/pavucontrol \
     /usr/bin/lxpolkit /usr/bin/xsettingsd \
     /usr/bin/wlr-randr /usr/bin/kanshi /usr/bin/swaybg /usr/bin/wlrctl \
-    /usr/bin/grim /usr/bin/slurp /usr/bin/tuigreet \
+    /usr/bin/grim /usr/bin/slurp /usr/bin/tuigreet /usr/bin/libinput \
     /usr/lib/systemd/system/greetd.service \
     /usr/lib/systemd/system/wayvnc.service \
     /usr/lib/systemd/system/wayvnc-control.service \
@@ -29,7 +29,9 @@ for f in \
     /etc/pam.d/wayvnc \
     /usr/lib/sysusers.d/vnc.conf \
     /usr/lib/aarch64-linux-gnu/rpcc/librpcc_pipanel.so \
+    /usr/lib/aarch64-linux-gnu/rpcc/librpcc_raindrop.so \
     /usr/lib/aarch64-linux-gnu/rpcc/librpcc_wf-panel-pi.so \
+    /usr/share/rpcc/ui/raindrop.ui \
     /usr/lib/aarch64-linux-gnu/wf-panel-pi/libsmenu.so \
     /usr/lib/aarch64-linux-gnu/wf-panel-pi/liblaunchers.so \
     /usr/lib/aarch64-linux-gnu/wf-panel-pi/libtray.so \
@@ -82,8 +84,12 @@ check_version_prefix libneatvnc1 "1.0."
 check_version_prefix libaml1 "1.0."
 dpkg_is_installed rdk-wayvnc-no-raspi-config \
     || die "rdk-wayvnc-no-raspi-config dummy provider is not installed"
+dpkg_is_installed rdk-raindrop-no-lightdm \
+    || die "rdk-raindrop-no-lightdm dummy provider is not installed"
+dpkg_is_installed raindrop \
+    || die "raindrop (rpcc Screens plugin) is not installed"
 
-for p in raspi-config raspi-config-core raspi-utils-core libgpiolib0 rpd-common pcmanfm; do
+for p in raspi-config raspi-config-core raspi-utils-core libgpiolib0 rpd-common pcmanfm lightdm; do
     if dpkg_is_installed "$p"; then
         die "forbidden package '$p' is installed"
     fi
@@ -99,6 +105,8 @@ grep -q 'Pin-Priority: -1' "$MNT/etc/apt/preferences.d/20-raspberrypi" \
     || die "20-raspberrypi lacks default Pin-Priority: -1"
 grep -qE '^Package:.*\bwayvnc\b' "$MNT/etc/apt/preferences.d/20-raspberrypi" \
     || die "wayvnc must be allowlisted in 20-raspberrypi"
+grep -qE '^Package:.*\braindrop\b' "$MNT/etc/apt/preferences.d/20-raspberrypi" \
+    || die "raindrop must be allowlisted in 20-raspberrypi"
 if grep -qE '^Package:.*\b(mesa|chromium|rpd-common|raspi-config|raspi-utils)\b' \
     "$MNT/etc/apt/preferences.d/20-raspberrypi"; then
     die "mesa/chromium/rpd-common/raspi-config must never be pinned from archive.raspberrypi.com"

@@ -1,0 +1,14 @@
+Package: rdk-raindrop-no-lightdm
+Version: 1.0
+Section: misc
+Priority: optional
+Architecture: all
+Multi-Arch: foreign
+Provides: lightdm (= 99999999+1)
+Maintainer: RDK X5 Desktop <root@localhost>
+Description: Dummy package satisfying RPi raindrop's unused lightdm dependency
+ RPi's raindrop screen configuration plugin (rpcc Screens tab) depends on
+ lightdm solely for legacy X11/Openbox display-setup-script integration.
+ On RDK X5's Wayland (labwc + kanshi + greetd) desktop, raindrop operates
+ entirely via wlr-randr and kanshi. This empty package satisfies the dependency
+ cleanly without installing lightdm.

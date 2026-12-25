@@ -47,8 +47,10 @@ lxmenu-data
 lxterminal
 pishutdown
 pipanel
+raindrop
 rpcc
 sudopwd
+libinput-tools
 pixtrix-theme
 pixtrix-icons
 gtk2-engines-pixflat

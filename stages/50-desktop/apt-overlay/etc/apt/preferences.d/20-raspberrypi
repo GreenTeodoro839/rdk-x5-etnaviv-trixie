@@ -23,7 +23,9 @@ Pin: origin archive.raspberrypi.com
 Pin-Priority: 990
 
 # Raspberry Pi Wayland desktop shell + PiXtrix theme/icon stack.
-# rpcc hosts the pipanel plugin (pipanel ships librpcc_pipanel.so only).
-Package: wf-panel-pi wfplug-menu wfplug-netman wfplug-volumepulse wfplug-bluetooth wfplug-clock wfplug-ejecter wfplug-cpu wfplug-wlist pplug-netman-schema pplug-ejecter-data lp-connection-editor libnma0 libnma-common pcmanfm-pi libfm4t64 libfm-gtk3-4t64 libfm-modules libfm-extra4t64 libfm-data libfm-gtk-data libgtk-layer-shell0 lxmenu-data lxterminal pishutdown pipanel rpcc sudopwd pixtrix-theme pixtrix-icons gtk2-engines-pixflat fonts-nunito-sans rpd-wallpaper-trixie xsettingsd
+# rpcc hosts the pipanel (Desktop/Theme) and raindrop (Screens/Display) plugins;
+# raindrop's unused lightdm dependency is satisfied by rdk-raindrop-no-lightdm
+# (libinput-tools stays on Debian Trixie to match Debian's libinput10).
+Package: wf-panel-pi wfplug-menu wfplug-netman wfplug-volumepulse wfplug-bluetooth wfplug-clock wfplug-ejecter wfplug-cpu wfplug-wlist pplug-netman-schema pplug-ejecter-data lp-connection-editor libnma0 libnma-common pcmanfm-pi libfm4t64 libfm-gtk3-4t64 libfm-modules libfm-extra4t64 libfm-data libfm-gtk-data libgtk-layer-shell0 lxmenu-data lxterminal pishutdown pipanel raindrop rpcc sudopwd pixtrix-theme pixtrix-icons gtk2-engines-pixflat fonts-nunito-sans rpd-wallpaper-trixie xsettingsd
 Pin: origin archive.raspberrypi.com
 Pin-Priority: 990
