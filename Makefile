@@ -1,123 +1,158 @@
-# Single source-of-truth build entrypoint for D-Robotics RDK X5 (Debian 13 Trixie + etnaviv)
-#
-# Always build kernel, Mesa, rootfs, SD card images, and board deployments through this
-# Makefile so what is tested on hardware always matches committed repository state.
+# Unified build entrypoint for D-Robotics RDK X5 (Debian 13 Trixie + etnaviv).
 
 SHELL := /bin/bash
+REPO_ROOT := $(CURDIR)
+include configs/common.mk
 
-KERNEL_SRC        ?= /mnt/rdk-build/src/x5-kernel
-KERNEL_BUILD      ?= /mnt/rdk-build/out/kbuild
-KERNEL_OUT        ?= /mnt/rdk-build/out/kernel
-HOBOT_DRIVERS_SRC ?= /mnt/rdk-build/src/x5-hobot-drivers
-BOARD_REF         ?= /mnt/rdk-build/board-ref
-MESA_ROOT         ?= /mnt/rdk-build/out/mesa-26.3.3-root
-WAVE5_FW          ?= /mnt/rdk-build/out/wave521cl_x5_codec_fw.bin
-MIRROR            ?= https://deb.debian.org/debian
-SEC_MIRROR        ?= https://deb.debian.org/debian-security
-REQUIRE_CLEAN     ?= 0
-RECONFIG          ?= 0
-BOARD             ?=
-MODULE            ?=
-DESKTOP           ?= 1
-
-# Keep the minimal and desktop builds on separate rootfs/image paths so they
-# can never cross-contaminate each other.
-ifeq ($(DESKTOP),1)
-ROOTFS ?= /mnt/rdk-build/rootfs-trixie-desktop
-IMG    ?= /mnt/rdk-build/out/rdk-x5-trixie-etnaviv-desktop.img
-else
-ROOTFS ?= /mnt/rdk-build/rootfs-trixie
-IMG    ?= /mnt/rdk-build/out/rdk-x5-trixie-etnaviv.img
+ifeq ($(wildcard boards/$(BOARD)/board.mk),)
+$(error Invalid BOARD '$(BOARD)': boards/$(BOARD)/board.mk not found)
 endif
+ifeq ($(wildcard configs/profiles/$(PROFILE).mk),)
+$(error Invalid PROFILE '$(PROFILE)': configs/profiles/$(PROFILE).mk not found)
+endif
+include boards/$(BOARD)/board.mk
+include configs/profiles/$(PROFILE).mk
 
-.PHONY: help status kernel mesa rootfs image verify-image all release-all \
-        deploy-kernel deploy-module deploy-tools
+MESA_STAMP := $(MESA_ROOT)/usr/local/lib/aarch64-linux-gnu/libgallium-$(MESA_VERSION).so
+MESA_ENV := REPO_ROOT="$(REPO_ROOT)" MESA_VERSION="$(MESA_VERSION)" \
+	WAYLAND_PROTOCOLS_VERSION="$(WAYLAND_PROTOCOLS_VERSION)" \
+	MESA_TARBALL_URL="$(MESA_TARBALL_URL)" CACHE_DIR="$(CACHE_DIR)"
+
+.PHONY: help doctor status kernel mesa mesa-rebuild rootfs image verify all release \
+	deploy-kernel deploy-module deploy-mesa deploy-tools clean distclean
 
 help:
 	@printf '%s\n' \
-	  'RDK X5 Debian 13 (Trixie) + etnaviv unified build targets:' \
+	  'RDK X5 Debian 13 (Trixie) + etnaviv build framework' \
 	  '' \
-	  '  make status                       Show git state of both repos & current artifacts' \
-	  '  make kernel [RECONFIG=1]          Build & export kernel Image, DTBs, stripped modules + manifest' \
-	  '  make mesa                         Cross-build Mesa 26.3.3 (vs-drm + M1 patch) into MESA_ROOT' \
-	  '  make rootfs [DESKTOP=1|0]         Build/sync Debian 13 rootfs with Mesa, rootfs grow & env' \
-	  '                                    DESKTOP=1 (default) adds labwc 0.20.2 + RPi Wayland shell + wayvnc + greetd' \
-	  '  make image                        Pack SD card image + embedded manifest + .sha256' \
-	  '  make verify-image                 Read-only loop-mount verification of IMG against repo/KERNEL_OUT' \
-	  '  make all                          kernel -> rootfs -> image -> verify-image' \
-	  '  make release-all                  Same as all, but fails if either repo has uncommitted changes' \
-	  '  make deploy-kernel BOARD=u@ip     Deploy KERNEL_OUT (Image+DTBs+modules+manifest) to live board' \
-	  '  make deploy-module MODULE=... BOARD=u@ip  Deploy one built .ko from KERNEL_OUT to live board' \
-	  '  make deploy-tools  BOARD=u@ip     Deploy tools/rdk-wayland to live board' \
+	  '  make doctor                          Check host tools and active build configuration' \
+	  '  make status                          Show toolkit/kernel git status and latest kernel manifest' \
+	  '  make kernel [RECONFIG=1]             Build & export kernel Image, DTBs, modules + manifest' \
+	  '  make mesa                            Cross-build Mesa $(MESA_VERSION) overlay (incremental stamp)' \
+	  '  make mesa-rebuild                    Force a fresh Mesa overlay build' \
+	  '  make rootfs                          Build rootfs for the selected profile from clean bootstrap' \
+	  '  make image                           Pack sparse MBR SD card image + sidecar manifests' \
+	  '  make verify                          Read-only loop-mount verification of image stages' \
+	  '  make all                             kernel -> (mesa) -> rootfs -> image -> verify' \
+	  '  make release                         Clean-tree release build (REQUIRE_CLEAN=1)' \
+	  '  make deploy-kernel TARGET=u@ip       Deploy kernel Image/DTBs/modules to a live board' \
+	  '  make deploy-module MODULE=... TARGET=u@ip  Deploy a single .ko module to a live board' \
+	  '  make deploy-mesa TARGET=u@ip         Deploy Mesa overlay to a live board' \
+	  '  make deploy-tools TARGET=u@ip        Deploy hardware verification tools to a live board' \
+	  '  make clean                           Remove WORK_DIR' \
+	  '  make distclean                       Remove WORK_DIR and OUT_DIR (keeps CACHE_DIR)' \
 	  '' \
-	  'DESKTOP=1 (default): labwc 0.20.2 + RPi Wayland shell + wayvnc + greetd desktop image' \
-	  '  ROOTFS=/mnt/rdk-build/rootfs-trixie-desktop' \
-	  '  IMG=/mnt/rdk-build/out/rdk-x5-trixie-etnaviv-desktop.img' \
-	  'DESKTOP=0: minimal Wayland/Kiosk image (as before)' \
-	  '  ROOTFS=/mnt/rdk-build/rootfs-trixie' \
-	  '  IMG=/mnt/rdk-build/out/rdk-x5-trixie-etnaviv.img'
+	  'Profiles (make PROFILE=<name>):' \
+	  '  PROFILE=minimal   bootstrap + base + hardware + finalize (pure Debian CLI)' \
+	  '  PROFILE=kiosk     minimal + graphics (Mesa/Wayland/Weston/Cage/Chromium)' \
+	  '  PROFILE=desktop   graphics + labwc/RPi Wayland shell + wayvnc + greetd (default)' \
+	  '' \
+	  'Local path overrides: copy local.mk.example to local.mk (gitignored).'
+
+doctor:
+	REPO_ROOT="$(REPO_ROOT)" BOARD="$(BOARD)" PROFILE="$(PROFILE)" STAGES="$(STAGES)" \
+	WORK_DIR="$(WORK_DIR)" CACHE_DIR="$(CACHE_DIR)" OUT_DIR="$(OUT_DIR)" \
+	KERNEL_SRC="$(KERNEL_SRC)" HOBOT_DRIVERS_SRC="$(HOBOT_DRIVERS_SRC)" \
+	KERNEL_BUILD="$(KERNEL_BUILD)" KERNEL_OUT="$(KERNEL_OUT)" \
+	MESA_ROOT="$(MESA_ROOT)" MESA_VERSION="$(MESA_VERSION)" \
+	VENDOR_FW_DIR="$(VENDOR_FW_DIR)" WAVE5_FW="$(WAVE5_FW)" \
+	./scripts/doctor.sh
 
 status:
-	@echo "=== toolkit repo (rdk-x5-etnaviv-trixie) ==="
+	@echo "=== toolkit repo ($(REPO_ROOT)) ==="
 	@git status -sb
 	@git log -1 --oneline
 	@echo "=== kernel repo ($(KERNEL_SRC)) ==="
-	@git -C "$(KERNEL_SRC)" status -sb
-	@git -C "$(KERNEL_SRC)" log -1 --oneline
+	@if [ -d "$(KERNEL_SRC)/.git" ]; then \
+	  git -C "$(KERNEL_SRC)" status -sb; git -C "$(KERNEL_SRC)" log -1 --oneline; \
+	else echo "(kernel source not present)"; fi
 	@echo "=== latest kernel manifest ==="
 	@cat "$(KERNEL_OUT)/BUILD_MANIFEST.txt" 2>/dev/null || echo "(not yet built via make kernel)"
 
 kernel:
-	KERNEL_SRC="$(KERNEL_SRC)" \
-	KERNEL_BUILD="$(KERNEL_BUILD)" \
-	KERNEL_OUT="$(KERNEL_OUT)" \
+	REPO_ROOT="$(REPO_ROOT)" KERNEL_SRC="$(KERNEL_SRC)" \
+	KERNEL_BUILD="$(KERNEL_BUILD)" KERNEL_OUT="$(KERNEL_OUT)" \
 	HOBOT_DRIVERS_SRC="$(HOBOT_DRIVERS_SRC)" \
-	RECONFIG="$(RECONFIG)" \
-	REQUIRE_CLEAN="$(REQUIRE_CLEAN)" \
+	KERNEL_DEFCONFIG="$(KERNEL_DEFCONFIG)" KERNEL_FRAGMENT="$(KERNEL_FRAGMENT)" \
+	PRIMARY_DTB="$(PRIMARY_DTB)" CROSS_COMPILE="$(CROSS_COMPILE)" \
+	RECONFIG="$(RECONFIG)" REQUIRE_CLEAN="$(REQUIRE_CLEAN)" \
 	./scripts/build-kernel.sh
 
-mesa:
-	./mesa/build-mesa.sh "$(MESA_ROOT)"
+mesa: $(MESA_STAMP)
+
+$(MESA_STAMP):
+	$(MESA_ENV) ./packages/mesa/build.sh "$(MESA_ROOT)"
+
+mesa-rebuild:
+	$(MESA_ENV) ./packages/mesa/build.sh "$(MESA_ROOT)"
 
 rootfs:
-	sudo \
-	  ROOTFS="$(ROOTFS)" \
-	  BOARD_REF="$(BOARD_REF)" \
-	  MESA_ROOT="$(MESA_ROOT)" \
-	  WAVE5_FW="$(WAVE5_FW)" \
-	  MIRROR="$(MIRROR)" \
-	  SEC_MIRROR="$(SEC_MIRROR)" \
-	  DESKTOP="$(DESKTOP)" \
-	  ./scripts/build-trixie-rootfs.sh
+	sudo REPO_ROOT="$(REPO_ROOT)" BOARD="$(BOARD)" BOARD_DIR="$(REPO_ROOT)/boards/$(BOARD)" \
+	BOARD_USER="$(BOARD_USER)" BOARD_PASSWORD="$(BOARD_PASSWORD)" \
+	PROFILE="$(PROFILE)" STAGES="$(STAGES)" DEBIAN_SUITE="$(DEBIAN_SUITE)" \
+	TARGET_ARCH="$(TARGET_ARCH)" WORK_DIR="$(WORK_DIR)" CACHE_DIR="$(CACHE_DIR)" \
+	OUT_DIR="$(OUT_DIR)" ROOTFS="$(ROOTFS)" \
+	MIRROR="$(MIRROR)" SEC_MIRROR="$(SEC_MIRROR)" \
+	MESA_VERSION="$(MESA_VERSION)" MESA_ROOT="$(MESA_ROOT)" \
+	VENDOR_FW_DIR="$(VENDOR_FW_DIR)" WAVE5_FW="$(WAVE5_FW)" \
+	CROSS_CC="$(CROSS_CC)" \
+	./scripts/build-rootfs.sh
 
 image:
-	sudo \
-	  KERNEL_OUT="$(KERNEL_OUT)" \
-	  ROOTFS="$(ROOTFS)" \
-	  IMG="$(IMG)" \
-	  ./scripts/pack-sdcard.sh "$(KERNEL_OUT)" "$(ROOTFS)" "$(IMG)"
+	sudo REPO_ROOT="$(REPO_ROOT)" BOARD="$(BOARD)" PROFILE="$(PROFILE)" \
+	KERNEL_OUT="$(KERNEL_OUT)" ROOTFS="$(ROOTFS)" IMG="$(IMG)" \
+	PRIMARY_DTB="$(PRIMARY_DTB)" IMAGE_P1_MB="$(IMAGE_P1_MB)" \
+	IMAGE_HEADROOM_MB="$(IMAGE_HEADROOM_MB)" MESA_VERSION="$(MESA_VERSION)" \
+	WORK_DIR="$(WORK_DIR)" \
+	./scripts/build-image.sh
 
-verify-image:
-	sudo WAVE5_FW="$(WAVE5_FW)" DESKTOP="$(DESKTOP)" \
-	  ./scripts/verify-image.sh "$(IMG)" "$(KERNEL_OUT)"
+verify:
+	sudo REPO_ROOT="$(REPO_ROOT)" KERNEL_OUT="$(KERNEL_OUT)" \
+	WAVE5_FW="$(WAVE5_FW)" BOARD_USER="$(BOARD_USER)" PRIMARY_DTB="$(PRIMARY_DTB)" \
+	./scripts/verify-image.sh "$(IMG)" "$(KERNEL_OUT)"
 
-all: kernel rootfs image verify-image
+all:
+	$(MAKE) kernel
+	$(if $(filter 30-graphics,$(STAGES)),$(MAKE) mesa)
+	$(MAKE) rootfs
+	$(MAKE) image
+	$(MAKE) verify
 
-release-all:
+release:
 	@if ! git diff --quiet || ! git diff --cached --quiet; then \
-	  echo "ERROR: rdk-x5-etnaviv-trixie has uncommitted changes; commit before release-all." >&2; exit 1; \
+	  echo "ERROR: toolkit worktree has uncommitted changes; commit before 'make release'." >&2; exit 1; \
 	fi
-	@$(MAKE) REQUIRE_CLEAN=1 all
+	$(MAKE) REQUIRE_CLEAN=1 all
 
 deploy-kernel:
-	@test -n "$(BOARD)" || { echo "ERROR: set BOARD=sunrise@<ip>" >&2; exit 1; }
-	KERNEL_OUT="$(KERNEL_OUT)" ./scripts/deploy-board.sh --kernel "$(BOARD)"
+	@test -n "$(TARGET)" || { echo "ERROR: set TARGET=sunrise@<ip>" >&2; exit 1; }
+	KERNEL_OUT="$(KERNEL_OUT)" ./scripts/deploy-board.sh --kernel "$(TARGET)"
 
 deploy-module:
-	@test -n "$(BOARD)" || { echo "ERROR: set BOARD=sunrise@<ip>" >&2; exit 1; }
+	@test -n "$(TARGET)" || { echo "ERROR: set TARGET=sunrise@<ip>" >&2; exit 1; }
 	@test -n "$(MODULE)" || { echo "ERROR: set MODULE=kernel/drivers/.../foo.ko" >&2; exit 1; }
-	KERNEL_OUT="$(KERNEL_OUT)" ./scripts/deploy-board.sh --module "$(MODULE)" "$(BOARD)"
+	KERNEL_OUT="$(KERNEL_OUT)" ./scripts/deploy-board.sh --module "$(MODULE)" "$(TARGET)"
+
+deploy-mesa:
+	@test -n "$(TARGET)" || { echo "ERROR: set TARGET=sunrise@<ip>" >&2; exit 1; }
+	MESA_ROOT="$(MESA_ROOT)" MESA_VERSION="$(MESA_VERSION)" \
+	./scripts/deploy-board.sh --mesa "$(TARGET)"
 
 deploy-tools:
-	@test -n "$(BOARD)" || { echo "ERROR: set BOARD=sunrise@<ip>" >&2; exit 1; }
-	./scripts/deploy-board.sh --tools "$(BOARD)"
+	@test -n "$(TARGET)" || { echo "ERROR: set TARGET=sunrise@<ip>" >&2; exit 1; }
+	./scripts/deploy-board.sh --tools "$(TARGET)"
+
+clean:
+	@case "$(WORK_DIR)" in ""|"/") echo "ERROR: unsafe WORK_DIR '$(WORK_DIR)'" >&2; exit 1 ;; esac
+	@if awk -v b="$(WORK_DIR)" '$$2 == b || index($$2, b "/") == 1 { found=1 } END { exit !found }' /proc/mounts; then \
+	  echo "ERROR: active mounts remain under $(WORK_DIR); unmount first" >&2; exit 1; \
+	fi
+	rm -rf "$(WORK_DIR)" 2>/dev/null || sudo rm -rf "$(WORK_DIR)"
+
+distclean:
+	@case "$(WORK_DIR)" in ""|"/") echo "ERROR: unsafe WORK_DIR '$(WORK_DIR)'" >&2; exit 1 ;; esac
+	@case "$(OUT_DIR)" in ""|"/") echo "ERROR: unsafe OUT_DIR '$(OUT_DIR)'" >&2; exit 1 ;; esac
+	@if awk -v b="$(WORK_DIR)" '$$2 == b || index($$2, b "/") == 1 { found=1 } END { exit !found }' /proc/mounts; then \
+	  echo "ERROR: active mounts remain under $(WORK_DIR); unmount first" >&2; exit 1; \
+	fi
+	rm -rf "$(WORK_DIR)" "$(OUT_DIR)" 2>/dev/null || sudo rm -rf "$(WORK_DIR)" "$(OUT_DIR)"

@@ -1,0 +1,2 @@
+enable rdk-wifi-antenna.service
+enable rdk-grow-rootfs.service

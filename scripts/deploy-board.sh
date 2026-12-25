@@ -1,51 +1,46 @@
-#!/bin/bash
-# deploy-board.sh — Deploy build artifacts strictly from repo/KERNEL_OUT to a live RDK X5
-#
-# Avoids ad-hoc /tmp/*.ko copies or hand-edited board files so live testing always
-# matches what `make kernel` / `make image` produces.
-#
-# Usage:
-#   ./scripts/deploy-board.sh --kernel sunrise@192.168.0.x
-#   ./scripts/deploy-board.sh --module kernel/drivers/media/platform/chips-media/wave5/wave5.ko sunrise@192.168.0.x
-#   ./scripts/deploy-board.sh --tools sunrise@192.168.0.x
+#!/usr/bin/env bash
+# Deploy build artifacts from KERNEL_OUT / MESA_ROOT / repo to a live RDK X5.
 set -euo pipefail
 
-SCRIPT_DIR="$(cd -- "$(dirname -- "$(readlink -f -- "$0")")" && pwd)"
-REPO_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="${REPO_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+# shellcheck source=lib/common.sh
+source "$REPO_ROOT/lib/common.sh"
 
-KERNEL_OUT="${KERNEL_OUT:-/mnt/rdk-build/out/kernel}"
+KERNEL_OUT="${KERNEL_OUT:-$REPO_ROOT/out/kernel}"
+MESA_VERSION="${MESA_VERSION:-26.3.3}"
+MESA_ROOT="${MESA_ROOT:-$REPO_ROOT/out/mesa-$MESA_VERSION}"
 SSH_OPTS=(-o StrictHostKeyChecking=no)
-
-die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
-log() { printf '==> [%s] %s\n' "$(date '+%H:%M:%S')" "$*"; }
 
 MODE=""
 MODULE_REL=""
-BOARD=""
+TARGET_HOST=""
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --kernel) MODE="kernel"; shift ;;
+        --mesa)   MODE="mesa"; shift ;;
         --tools)  MODE="tools"; shift ;;
         --module) MODE="module"; MODULE_REL="${2:-}"; shift 2 ;;
         -h|--help)
-            sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+            echo "Usage: $0 (--kernel|--mesa|--tools|--module <relpath>) <user@host>"
             exit 0
             ;;
         *)
-            if [ -z "$BOARD" ]; then BOARD="$1"; shift; else die "unexpected arg: $1"; fi
+            if [ -z "$TARGET_HOST" ]; then TARGET_HOST="$1"; shift; else die "unexpected arg: $1"; fi
             ;;
     esac
 done
 
-[ -n "$MODE" ] || die "specify --kernel, --module <relpath>, or --tools"
-[ -n "$BOARD" ] || die "specify BOARD (e.g. sunrise@192.168.0.211)"
+[ -n "$MODE" ] || die "specify --kernel, --mesa, --tools, or --module <relpath>"
+[ -n "$TARGET_HOST" ] || die "specify target <user@host>"
 
 run_ssh() {
+    # shellcheck disable=SC2029
     if [ -n "${BOARD_PASS:-}" ] && command -v sshpass >/dev/null 2>&1; then
-        sshpass -p "$BOARD_PASS" ssh "${SSH_OPTS[@]}" "$BOARD" "$@"
+        sshpass -p "$BOARD_PASS" ssh "${SSH_OPTS[@]}" "$TARGET_HOST" "$@"
     else
-        ssh "${SSH_OPTS[@]}" "$BOARD" "$@"
+        ssh "${SSH_OPTS[@]}" "$TARGET_HOST" "$@"
     fi
 }
 
@@ -57,7 +52,8 @@ run_scp() {
     fi
 }
 
-KVER="$(find "$KERNEL_OUT/modules/lib/modules" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort | head -n1)"
+KVER="$(find "$KERNEL_OUT/modules/lib/modules" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | sort || true)"
+KVER="${KVER%%$'\n'*}"
 
 case "$MODE" in
     module)
@@ -65,8 +61,8 @@ case "$MODE" in
         SRC="$KERNEL_OUT/modules/lib/modules/$KVER/$MODULE_REL"
         [ -f "$SRC" ] || die "built module not found: $SRC (run 'make kernel' first)"
         SHA="$(sha256sum "$SRC" | awk '{print $1}')"
-        log "Deploying $MODULE_REL ($SHA) -> $BOARD"
-        run_scp "$SRC" "${BOARD}:/tmp/$(basename "$SRC")"
+        log "Deploying $MODULE_REL ($SHA) -> $TARGET_HOST"
+        run_scp "$SRC" "${TARGET_HOST}:/tmp/$(basename "$SRC")"
         run_ssh "set -euo pipefail
             DST='/lib/modules/$KVER/$MODULE_REL'
             [ -f \"\${DST}.orig\" ] || sudo cp \"\$DST\" \"\${DST}.orig\"
@@ -80,11 +76,11 @@ case "$MODE" in
     kernel)
         [ -f "$KERNEL_OUT/Image" ] || die "missing $KERNEL_OUT/Image (run 'make kernel' first)"
         [ -f "$KERNEL_OUT/BUILD_MANIFEST.txt" ] || die "missing $KERNEL_OUT/BUILD_MANIFEST.txt (run 'make kernel' first)"
-        log "Deploying Image, DTBs, modules ($KVER), and BUILD_MANIFEST.txt -> $BOARD"
+        log "Deploying Image, DTBs, modules ($KVER), and BUILD_MANIFEST.txt -> $TARGET_HOST"
         TMP_TAR="$(mktemp /tmp/rdk-kernel-deploy.XXXXXX.tar.gz)"
         trap 'rm -f "$TMP_TAR"' EXIT
         tar --owner=0 --group=0 -czf "$TMP_TAR" -C "$KERNEL_OUT" Image dtbs BUILD_MANIFEST.txt -C "$KERNEL_OUT/modules" "lib/modules/$KVER"
-        run_scp "$TMP_TAR" "${BOARD}:/tmp/rdk-kernel-deploy.tar.gz"
+        run_scp "$TMP_TAR" "${TARGET_HOST}:/tmp/rdk-kernel-deploy.tar.gz"
         run_ssh "set -euo pipefail
             TMP=\$(mktemp -d)
             trap 'rm -rf \"\$TMP\" /tmp/rdk-kernel-deploy.tar.gz' EXIT
@@ -99,18 +95,39 @@ case "$MODE" in
             cat /etc/rdk-x5-build-manifest.txt
         "
         ;;
+    mesa)
+        GALLIUM_REL="usr/local/lib/aarch64-linux-gnu/libgallium-${MESA_VERSION}.so"
+        [ -f "$MESA_ROOT/$GALLIUM_REL" ] \
+            || die "Mesa overlay missing: $MESA_ROOT/$GALLIUM_REL (run 'make mesa' first)"
+        log "Deploying Mesa $MESA_VERSION overlay from $MESA_ROOT -> $TARGET_HOST"
+        TMP_TAR="$(mktemp /tmp/rdk-mesa-deploy.XXXXXX.tar.gz)"
+        trap 'rm -f "$TMP_TAR"' EXIT
+        MESA_TAR_ITEMS=(usr)
+        if [ -d "$MESA_ROOT/etc" ]; then
+            MESA_TAR_ITEMS+=(etc)
+        fi
+        tar --owner=0 --group=0 -czf "$TMP_TAR" -C "$MESA_ROOT" "${MESA_TAR_ITEMS[@]}"
+        run_scp "$TMP_TAR" "${TARGET_HOST}:/tmp/rdk-mesa-deploy.tar.gz"
+        run_ssh "set -euo pipefail
+            sudo tar --no-same-owner -xzf /tmp/rdk-mesa-deploy.tar.gz -C /
+            rm -f /tmp/rdk-mesa-deploy.tar.gz
+            sudo ldconfig
+            sha256sum '/$GALLIUM_REL'
+            sync
+        "
+        ;;
     tools)
-        log "Deploying tools/rdk-wayland -> $BOARD:~/rdk-wayland/"
+        log "Deploying tests/hardware -> $TARGET_HOST:~/rdk-wayland/"
         run_ssh "mkdir -p ~/rdk-wayland"
         run_scp \
-            "$REPO_ROOT/tools/rdk-wayland/run-chromium" \
-            "$REPO_ROOT/tools/rdk-wayland/verify" \
-            "$REPO_ROOT/tools/rdk-wayland/check-scanout.py" \
-            "$REPO_ROOT/tools/rdk-wayland/weston-rgb565.ini" \
-            "$REPO_ROOT/tools/rdk-wayland/bands.html" \
-            "$REPO_ROOT/tools/rdk-wayland/wlr-randr.copyright" \
-            "${BOARD}:~/rdk-wayland/"
-        run_scp "$REPO_ROOT/tools/rdk-wayland/webgl-bench.html" "${BOARD}:~/webgl-bench.html"
+            "$REPO_ROOT/tests/hardware/run-chromium" \
+            "$REPO_ROOT/tests/hardware/verify" \
+            "$REPO_ROOT/tests/hardware/check-scanout.py" \
+            "$REPO_ROOT/tests/hardware/weston-rgb565.ini" \
+            "$REPO_ROOT/tests/hardware/bands.html" \
+            "$REPO_ROOT/tests/hardware/wlr-randr.copyright" \
+            "${TARGET_HOST}:~/rdk-wayland/"
+        run_scp "$REPO_ROOT/tests/hardware/webgl-bench.html" "${TARGET_HOST}:~/webgl-bench.html"
         run_ssh "chmod +x ~/rdk-wayland/{run-chromium,verify,check-scanout.py} && ls -la ~/rdk-wayland/"
         ;;
 esac

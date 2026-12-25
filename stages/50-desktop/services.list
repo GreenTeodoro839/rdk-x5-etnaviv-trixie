@@ -1,0 +1,4 @@
+enable greetd.service
+enable wayvnc.service
+enable wayvnc-control.service
+mask getty@tty1.service

@@ -1,0 +1,4 @@
+enable ssh.service
+enable NetworkManager.service
+enable systemd-timesyncd.service
+enable serial-getty@ttyS0.service

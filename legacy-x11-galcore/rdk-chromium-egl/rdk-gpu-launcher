@@ -1,5 +1,0 @@
-#!/bin/sh
-# GPU-process launcher for debugging: keeps the GPU process's raw stderr
-# (GL/X11/shim spew that Chromium's own logging pipe never shows).
-export RDK_EGL_SHIM_DEBUG=1
-exec "$@" 2>>/tmp/gpu-stderr.log

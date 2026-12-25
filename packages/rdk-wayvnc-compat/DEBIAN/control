@@ -1,0 +1,13 @@
+Package: rdk-wayvnc-no-raspi-config
+Version: 1.0
+Section: misc
+Priority: optional
+Architecture: all
+Multi-Arch: foreign
+Provides: raspi-config (= 99999999+1)
+Maintainer: RDK X5 Desktop <root@localhost>
+Description: Dummy package satisfying RPi wayvnc's unused raspi-config dependency
+ RPi's wayvnc Debian package depends on raspi-config solely for its Pi-specific
+ /usr/sbin/wayvnc-run.sh wrapper, which RDK X5 overrides via a systemd drop-in.
+ This empty package satisfies the dependency cleanly without installing
+ raspi-config or raspi-utils-core.

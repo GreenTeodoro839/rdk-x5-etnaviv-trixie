@@ -1,0 +1,2 @@
+LABEL=rootfs / ext4 defaults,noatime 0 1
+LABEL=CONFIG /boot/config vfat defaults,nofail 0 2

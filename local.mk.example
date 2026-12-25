@@ -1,0 +1,18 @@
+# Copy to local.mk (gitignored) to override build paths on a separate disk.
+# configs/common.mk includes $(REPO_ROOT)/local.mk before applying defaults.
+
+WORK_DIR  := /mnt/rdk-build/work
+CACHE_DIR := /mnt/rdk-build/cache
+OUT_DIR   := /mnt/rdk-build/out
+
+KERNEL_SRC        := /mnt/rdk-build/src/x5-kernel
+HOBOT_DRIVERS_SRC := /mnt/rdk-build/src/x5-hobot-drivers
+
+# Optional overrides for pre-built kernel/Mesa trees:
+# KERNEL_BUILD := /mnt/rdk-build/out/kbuild
+# KERNEL_OUT   := /mnt/rdk-build/out/kernel
+# MESA_ROOT    := /mnt/rdk-build/out/mesa-26.3.3-root
+
+# Optional vendor Wi-Fi/BT firmware directory and Wave5 VPU firmware blob:
+# VENDOR_FW_DIR := /mnt/rdk-build/board-ref/firmware
+# WAVE5_FW      := /mnt/rdk-build/out/wave521cl_x5_codec_fw.bin

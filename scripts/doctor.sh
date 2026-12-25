@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="${REPO_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+# shellcheck source=lib/common.sh
+source "$REPO_ROOT/lib/common.sh"
+
+BOARD="${BOARD:-rdk-x5}"
+BOARD_DIR="${BOARD_DIR:-$REPO_ROOT/boards/$BOARD}"
+PROFILE="${PROFILE:-desktop}"
+DEBIAN_SUITE="${DEBIAN_SUITE:-trixie}"
+TARGET_ARCH="${TARGET_ARCH:-arm64}"
+WORK_DIR="${WORK_DIR:-$REPO_ROOT/work}"
+CACHE_DIR="${CACHE_DIR:-$REPO_ROOT/cache}"
+OUT_DIR="${OUT_DIR:-$REPO_ROOT/out}"
+KERNEL_SRC="${KERNEL_SRC:-$CACHE_DIR/sources/x5-kernel}"
+HOBOT_DRIVERS_SRC="${HOBOT_DRIVERS_SRC:-$CACHE_DIR/sources/x5-hobot-drivers}"
+KERNEL_BUILD="${KERNEL_BUILD:-$WORK_DIR/kernel}"
+KERNEL_OUT="${KERNEL_OUT:-$OUT_DIR/kernel}"
+MESA_VERSION="${MESA_VERSION:-26.3.3}"
+MESA_ROOT="${MESA_ROOT:-$OUT_DIR/mesa-$MESA_VERSION}"
+VENDOR_FW_DIR="${VENDOR_FW_DIR:-}"
+WAVE5_FW="${WAVE5_FW:-}"
+
+if [ -z "${STAGES:-}" ] && [ -f "$REPO_ROOT/configs/profiles/$PROFILE.mk" ]; then
+    STAGES="$(sed -n 's/^STAGES[[:space:]]*:=[[:space:]]*//p' "$REPO_ROOT/configs/profiles/$PROFILE.mk")"
+fi
+STAGES="${STAGES:-}"
+
+echo "=== Host tool check ==="
+REQUIRED_TOOLS=(debootstrap mkimage aarch64-linux-gnu-gcc zstd parted mkfs.vfat mkfs.ext4 \
+    losetup rsync docker dpkg-deb python3 depmod qemu-aarch64-static curl)
+missing=0
+for t in "${REQUIRED_TOOLS[@]}"; do
+    if command -v "$t" >/dev/null 2>&1; then
+        printf '  [OK]      %s\n' "$t"
+    else
+        printf '  [MISSING] %s\n' "$t"
+        missing=$((missing + 1))
+    fi
+done
+for t in shellcheck sshpass; do
+    if command -v "$t" >/dev/null 2>&1; then
+        printf '  [OK]      %s (optional)\n' "$t"
+    else
+        printf '  [MISSING] %s (optional)\n' "$t"
+    fi
+done
+
+echo
+echo "=== Active configuration ==="
+printf '  BOARD              = %s\n' "$BOARD"
+printf '  PROFILE            = %s\n' "$PROFILE"
+printf '  STAGES             = %s\n' "$STAGES"
+printf '  DEBIAN_SUITE       = %s (%s)\n' "$DEBIAN_SUITE" "$TARGET_ARCH"
+printf '  WORK_DIR           = %s\n' "$WORK_DIR"
+printf '  CACHE_DIR          = %s\n' "$CACHE_DIR"
+printf '  OUT_DIR            = %s\n' "$OUT_DIR"
+printf '  BOARD_DIR          = %s (%s)\n' "$BOARD_DIR" "$([ -d "$BOARD_DIR" ] && echo present || echo missing)"
+
+if [ -d "$KERNEL_SRC/.git" ]; then
+    kbranch="$(git -C "$KERNEL_SRC" rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)"
+    ksha="$(git -C "$KERNEL_SRC" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+    printf '  KERNEL_SRC         = %s (branch=%s sha=%s)\n' "$KERNEL_SRC" "$kbranch" "$ksha"
+else
+    printf '  KERNEL_SRC         = %s (not a git checkout yet)\n' "$KERNEL_SRC"
+fi
+printf '  HOBOT_DRIVERS_SRC  = %s (%s)\n' "$HOBOT_DRIVERS_SRC" "$([ -d "$HOBOT_DRIVERS_SRC" ] && echo present || echo missing)"
+printf '  KERNEL_BUILD       = %s\n' "$KERNEL_BUILD"
+printf '  KERNEL_OUT         = %s (Image: %s, BUILD_MANIFEST.txt: %s)\n' "$KERNEL_OUT" \
+    "$([ -f "$KERNEL_OUT/Image" ] && echo present || echo missing)" \
+    "$([ -f "$KERNEL_OUT/BUILD_MANIFEST.txt" ] && echo present || echo missing)"
+printf '  MESA_ROOT          = %s (libgallium-%s.so: %s)\n' "$MESA_ROOT" "$MESA_VERSION" \
+    "$([ -f "$MESA_ROOT/usr/local/lib/aarch64-linux-gnu/libgallium-$MESA_VERSION.so" ] && echo present || echo missing)"
+printf '  VENDOR_FW_DIR      = %s\n' "${VENDOR_FW_DIR:-(unset)}"
+printf '  WAVE5_FW           = %s\n' "${WAVE5_FW:-(unset)}"
+
+if [ "$missing" -gt 0 ]; then
+    die "$missing required host tool(s) missing"
+fi
+log "Doctor check passed."

@@ -1,0 +1,3 @@
+Package: libegl-mesa0 libgl1-mesa-dri libgbm1 libglx-mesa0 mesa-libgallium
+Pin: release n=trixie-backports
+Pin-Priority: 1001

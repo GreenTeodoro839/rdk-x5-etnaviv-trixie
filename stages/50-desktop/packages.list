@@ -1,0 +1,98 @@
+# Compositor + wlroots 0.20 stack (pinned 990 from archive.raspberrypi.com).
+# libdrm* and libxkbcommon* are explicitly included so versions align
+# with libwlroots-0.20's libdrm2 >= 2.4.129 / libxkbcommon0 >= 1.8.0 deps.
+labwc
+libwlroots-0.20
+libdrm2
+libdrm-common
+libdrm-etnaviv1
+libdrm-amdgpu1
+libdrm-tegra0
+libdrm-freedreno1
+libdrm-intel1
+libdrm-nouveau2
+libdrm-radeon1
+libdrm-tests
+libxkbcommon0
+libxkbcommon-x11-0
+libliftoff0
+
+# Raspberry Pi desktop shell + panel plugins (RPi archive, pin 990).
+wf-panel-pi
+wfplug-menu
+wfplug-netman
+wfplug-volumepulse
+wfplug-bluetooth
+wfplug-clock
+wfplug-ejecter
+wfplug-cpu
+wfplug-wlist
+pplug-netman-schema
+pplug-ejecter-data
+lp-connection-editor
+libnma0
+libnma-common
+
+# pcmanfm-pi ships /usr/bin/pcmanfm and pcmanfm.desktop and
+# Breaks/Replaces Debian's pcmanfm package — do NOT also request pcmanfm.
+pcmanfm-pi
+libfm4t64
+libfm-gtk3-4t64
+libfm-modules
+libfm-extra4t64
+libfm-data
+libfm-gtk-data
+libgtk-layer-shell0
+lxmenu-data
+lxterminal
+pishutdown
+pipanel
+rpcc
+sudopwd
+pixtrix-theme
+pixtrix-icons
+gtk2-engines-pixflat
+fonts-nunito-sans
+rpd-wallpaper-trixie
+xsettingsd
+
+# VNC (wayvnc 0.10.x from RPi 990 allowlist) + Wayland tools / greeter (Debian Trixie).
+wayvnc
+greetd
+tuigreet
+wlr-randr
+kanshi
+swaybg
+wlrctl
+grim
+slurp
+wl-clipboard
+xwayland
+openssl
+dbus-user-session
+gpgv
+libglib2.0-bin
+
+# GTK polkit agent, themes/icons fallbacks and portals.
+lxpolkit
+adwaita-icon-theme
+hicolor-icon-theme
+librsvg2-common
+xdg-desktop-portal-wlr
+xdg-desktop-portal-gtk
+xdg-utils
+
+# Audio (user services are enabled globally by the packages).
+pipewire
+pipewire-pulse
+wireplumber
+pavucontrol
+
+# GTK3 editor, file-manager/VFS/menu/mime helpers.
+geany
+libmenu-cache-bin
+desktop-file-utils
+shared-mime-info
+gvfs
+gvfs-backends
+gvfs-fuse

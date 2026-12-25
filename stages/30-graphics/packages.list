@@ -1,0 +1,11 @@
+seatd
+libseat1
+wlr-randr
+wayland-utils
+mesa-utils
+kmscube
+glmark2-es2-wayland
+libdrm-tests
+chromium
+fonts-dejavu-core
+fonts-wqy-microhei
