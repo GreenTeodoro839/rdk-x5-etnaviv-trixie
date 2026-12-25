@@ -93,6 +93,15 @@ done
 [ -f "$MNT/home/sunrise/webgl-bench.html" ] || die "webgl-bench.html missing"
 echo "  OK: /etc/environment, blacklists, and rdk-wayland toolkit match repository"
 
+log "Verifying /etc/machine-id is cleared for unique per-board first-boot ID ..."
+[ -f "$MNT/etc/machine-id" ] || die "/etc/machine-id missing"
+[ ! -s "$MNT/etc/machine-id" ] || die "/etc/machine-id is non-empty (boards flashed from this image would share machine-id / eth0 MAC)"
+if [ -e "$MNT/var/lib/dbus/machine-id" ] || [ -L "$MNT/var/lib/dbus/machine-id" ]; then
+    [ -L "$MNT/var/lib/dbus/machine-id" ] && [ "$(readlink "$MNT/var/lib/dbus/machine-id")" = "/etc/machine-id" ] \
+        || die "/var/lib/dbus/machine-id is not a symlink to /etc/machine-id"
+fi
+echo "  OK: /etc/machine-id is empty (0 bytes) and /var/lib/dbus/machine-id symlinks to it"
+
 if [ -f "$MNT/etc/rdk-x5-build-manifest.txt" ]; then
     log "Image embedded build manifest (/etc/rdk-x5-build-manifest.txt):"
     sed 's/^/  /' "$MNT/etc/rdk-x5-build-manifest.txt"

@@ -132,6 +132,19 @@ mount -o noatime "${LOOP}p2" "$MNT"
 log "Copying rootfs ($ROOTFS) -> p2 ..."
 rsync -aHAX --numeric-ids "$ROOTFS/" "$MNT/"
 
+# ---- clear per-host machine-id so each flashed board generates its own ----
+# Empty (0-byte) /etc/machine-id lets systemd silently initialize a unique ID
+# on first boot without triggering interactive systemd-firstboot prompts, so
+# multiple boards flashed from the same image get distinct eth0 MAC addresses
+# under MACAddressPolicy=persistent when soc_uid is unprogrammed.
+log "Clearing /etc/machine-id for unique first-boot generation ..."
+chmod 0644 "$MNT/etc/machine-id" 2>/dev/null || true
+: > "$MNT/etc/machine-id"
+chmod 0444 "$MNT/etc/machine-id"
+if [ -d "$MNT/var/lib/dbus" ]; then
+    ln -sfn /etc/machine-id "$MNT/var/lib/dbus/machine-id"
+fi
+
 # ---- install kernel Image + X5 DTBs ----
 log "Installing kernel Image and X5 DTBs ..."
 install -D -m 0644 "$KERNEL_OUT/Image" "$MNT/boot/Image"

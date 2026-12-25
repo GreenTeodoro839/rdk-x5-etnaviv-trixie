@@ -38,9 +38,12 @@ CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/wayvnc"
 CONFIG_FILE="$CONFIG_DIR/config"
 SEED_FILE="/etc/xdg/rdk-desktop/wayvnc.config"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/rdk-vnc"
-PID_FILE="$STATE_DIR/wayvnc.pid"
-SUPERVISOR_PID_FILE="$STATE_DIR/supervisor.pid"
-SUPERVISOR_WL_INODE_FILE="$STATE_DIR/supervisor.wl-inode"
+# Keep live PID/session files in per-user tmpfs ($XDG_RUNTIME_DIR) so they
+# cannot survive across reboots and collide with unrelated boot-time PIDs.
+RUN_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/rdk-vnc"
+PID_FILE="$RUN_DIR/wayvnc.pid"
+SUPERVISOR_PID_FILE="$RUN_DIR/supervisor.pid"
+SUPERVISOR_WL_ID_FILE="$RUN_DIR/supervisor.wl-id"
 LOG_FILE="$STATE_DIR/wayvnc.log"
 DEFAULTS_FILE="/etc/default/rdk-desktop"
 
@@ -108,13 +111,30 @@ ensure_keys() {
     umask 022
 }
 
+pid_is_alive() {
+    local pid="$1" stat_line state
+    case "$pid" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+    [ "$pid" -ne "$$" ] || return 1
+    kill -0 "$pid" 2>/dev/null || return 1
+    # Reject zombie processes (kill -0 succeeds on zombies).
+    stat_line="$(cat "/proc/$pid/stat" 2>/dev/null)" || return 1
+    state="${stat_line##*) }"
+    state="${state%% *}"
+    [ "$state" != "Z" ] && [ "$state" != "X" ]
+}
+
 wayvnc_pid() {
-    local pid=""
+    local pid="" comm=""
     if [ -r "$PID_FILE" ]; then
         pid="$(cat "$PID_FILE" 2>/dev/null)"
-        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-            printf '%s' "$pid"
-            return 0
+        if pid_is_alive "$pid"; then
+            comm="$(cat "/proc/$pid/comm" 2>/dev/null || true)"
+            if [ "$comm" = "wayvnc" ]; then
+                printf '%s' "$pid"
+                return 0
+            fi
         fi
     fi
     return 1
@@ -124,12 +144,26 @@ supervisor_pid() {
     local pid=""
     if [ -r "$SUPERVISOR_PID_FILE" ]; then
         pid="$(cat "$SUPERVISOR_PID_FILE" 2>/dev/null)"
-        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+        if pid_is_alive "$pid" \
+                && grep -qz '^__supervise$' "/proc/$pid/cmdline" 2>/dev/null \
+                && grep -qz 'rdk-vnc' "/proc/$pid/cmdline" 2>/dev/null; then
             printf '%s' "$pid"
             return 0
         fi
     fi
     return 1
+}
+
+# Identify a Wayland socket instance by dev:inode:mtime_ns so neither a reboot
+# (fresh tmpfs starting at the same inode) nor a same-boot compositor restart
+# that reuses an unlinked socket's inode can spoof the previous session.
+wl_socket_id() {
+    stat -c '%d:%i:%y' "$1" 2>/dev/null
+}
+
+# Remove legacy persistent PID files written by older versions of rdk-vnc.
+cleanup_legacy_state() {
+    rm -f "$STATE_DIR/wayvnc.pid" "$STATE_DIR/supervisor.pid" "$STATE_DIR/supervisor.wl-inode"
 }
 
 # Terminate (and wait for) a running supervisor so it cannot restart wayvnc
@@ -139,12 +173,12 @@ stop_supervisor() {
     if spid="$(supervisor_pid)"; then
         kill -TERM "$spid" 2>/dev/null || true
         for _ in $(seq 1 20); do
-            kill -0 "$spid" 2>/dev/null || break
+            pid_is_alive "$spid" || break
             sleep 0.25
         done
-        kill -KILL "$spid" 2>/dev/null || true
+        pid_is_alive "$spid" && kill -KILL "$spid" 2>/dev/null || true
     fi
-    rm -f "$SUPERVISOR_PID_FILE" "$SUPERVISOR_WL_INODE_FILE"
+    rm -f "$SUPERVISOR_PID_FILE" "$SUPERVISOR_WL_ID_FILE"
 }
 
 find_wayland_display() {
@@ -172,23 +206,24 @@ find_wayland_display() {
 # disappears or is replaced (compositor exit / restart on a new socket).
 # ---------------------------------------------------------------------------
 cmd_supervise() {
-    local wl_socket wl_inode cur_inode wpid rc delay
+    local wl_socket wl_id cur_id wpid rc delay
     [ -n "${XDG_RUNTIME_DIR:-}" ] || die "supervisor: XDG_RUNTIME_DIR is not set"
     [ -n "${WAYLAND_DISPLAY:-}" ] || die "supervisor: WAYLAND_DISPLAY is not set"
+    mkdir -p "$RUN_DIR" "$STATE_DIR"
     wl_socket="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
-    wl_inode="$(stat -c '%d:%i' "$wl_socket" 2>/dev/null)" || {
+    wl_id="$(wl_socket_id "$wl_socket")" || {
         log "supervisor: Wayland socket $wl_socket vanished; exiting"
         exit 1
     }
     printf '%s\n' "$$" >"$SUPERVISOR_PID_FILE"
-    printf '%s\n' "$wl_inode" >"$SUPERVISOR_WL_INODE_FILE"
-    log "supervisor: pid $$ watching $wl_socket (inode $wl_inode)"
+    printf '%s\n' "$wl_id" >"$SUPERVISOR_WL_ID_FILE"
+    log "supervisor: pid $$ watching $wl_socket ($wl_id)"
     delay=1
     while :; do
         # Compositor session ended or restarted on a new socket: stop
         # supervising instead of looping (or fighting a new session) forever.
-        cur_inode="$(stat -c '%d:%i' "$wl_socket" 2>/dev/null)"
-        if [ -z "$cur_inode" ] || [ "$cur_inode" != "$wl_inode" ]; then
+        cur_id="$(wl_socket_id "$wl_socket")"
+        if [ -z "$cur_id" ] || [ "$cur_id" != "$wl_id" ]; then
             log "supervisor: Wayland session ended; exiting"
             break
         fi
@@ -204,8 +239,8 @@ cmd_supervise() {
         if [ "$SECONDS" -ge 10 ]; then
             delay=1
         fi
-        cur_inode="$(stat -c '%d:%i' "$wl_socket" 2>/dev/null)"
-        if [ -z "$cur_inode" ] || [ "$cur_inode" != "$wl_inode" ]; then
+        cur_id="$(wl_socket_id "$wl_socket")"
+        if [ -z "$cur_id" ] || [ "$cur_id" != "$wl_id" ]; then
             log "supervisor: Wayland session ended; exiting"
             break
         fi
@@ -218,7 +253,7 @@ cmd_supervise() {
             fi
         fi
     done
-    rm -f "$SUPERVISOR_PID_FILE" "$SUPERVISOR_WL_INODE_FILE" "$PID_FILE"
+    rm -f "$SUPERVISOR_PID_FILE" "$SUPERVISOR_WL_ID_FILE" "$PID_FILE"
     log "supervisor: done"
 }
 
@@ -226,7 +261,8 @@ cmd_supervise() {
 # Commands
 # ---------------------------------------------------------------------------
 cmd_start() {
-    local pid spid wpid self found wl_socket cur_inode watched_inode
+    local pid spid wpid self found wl_socket cur_id watched_id
+    cleanup_legacy_state
     if pid="$(wayvnc_pid)"; then
         if spid="$(supervisor_pid)"; then
             log "already running (pid $pid, supervisor $spid)"
@@ -240,7 +276,7 @@ cmd_start() {
     ensure_keys
     find_wayland_display \
         || die "no Wayland session socket found (is labwc running for this user?)"
-    mkdir -p "$STATE_DIR"
+    mkdir -p "$STATE_DIR" "$RUN_DIR"
 
     # A supervisor left over from a previous Wayland session (same user, new
     # compositor socket) would exit on its own — but only after we already
@@ -248,10 +284,10 @@ cmd_start() {
     # it watches a different socket than the current session's.
     if spid="$(supervisor_pid)"; then
         wl_socket="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
-        cur_inode="$(stat -c '%d:%i' "$wl_socket" 2>/dev/null || true)"
-        watched_inode="$(cat "$SUPERVISOR_WL_INODE_FILE" 2>/dev/null || true)"
-        if [ -n "$cur_inode" ] && [ -n "$watched_inode" ] \
-                && [ "$cur_inode" != "$watched_inode" ]; then
+        cur_id="$(wl_socket_id "$wl_socket" || true)"
+        watched_id="$(cat "$SUPERVISOR_WL_ID_FILE" 2>/dev/null || true)"
+        if [ -n "$cur_id" ] && [ -n "$watched_id" ] \
+                && [ "$cur_id" != "$watched_id" ]; then
             log "stopping stale supervisor from a previous session (pid $spid)"
             stop_supervisor
         else
@@ -263,7 +299,7 @@ cmd_start() {
     fi
 
     : >"$LOG_FILE"
-    rm -f "$PID_FILE" "$SUPERVISOR_PID_FILE" "$SUPERVISOR_WL_INODE_FILE"
+    rm -f "$PID_FILE" "$SUPERVISOR_PID_FILE" "$SUPERVISOR_WL_ID_FILE"
 
     # Resolve $0 for the detached supervisor: when invoked via PATH, $0 is a
     # bare name that only resolves again while PATH is unchanged.
@@ -282,14 +318,14 @@ cmd_start() {
     # Wait until the supervisor reports a live wayvnc and its control socket
     # appears (wayvnc is then accepting VNC connections).
     for _ in $(seq 1 40); do
-        if ! kill -0 "$spid" 2>/dev/null; then
+        if ! pid_is_alive "$spid"; then
             log "supervisor exited during startup; last log lines:"
             tail -n 10 "$LOG_FILE" >&2 || true
-            rm -f "$SUPERVISOR_PID_FILE" "$SUPERVISOR_WL_INODE_FILE"
+            rm -f "$SUPERVISOR_PID_FILE" "$SUPERVISOR_WL_ID_FILE"
             return 1
         fi
         wpid="$(cat "$PID_FILE" 2>/dev/null || true)"
-        if [ -n "$wpid" ] && kill -0 "$wpid" 2>/dev/null \
+        if [ -n "$wpid" ] && pid_is_alive "$wpid" \
                 && [ -S "$XDG_RUNTIME_DIR/wayvncctl" ]; then
             log "wayvnc running (pid $wpid, supervisor $spid)"
             cmd_status
@@ -303,28 +339,29 @@ cmd_start() {
 
 cmd_stop() {
     local pid spid _
+    cleanup_legacy_state
     # Stop the supervisor FIRST so it cannot restart wayvnc mid-shutdown.
     if spid="$(supervisor_pid)"; then
         log "stopping supervisor (pid $spid)"
         stop_supervisor
     else
-        rm -f "$SUPERVISOR_PID_FILE" "$SUPERVISOR_WL_INODE_FILE"
+        rm -f "$SUPERVISOR_PID_FILE" "$SUPERVISOR_WL_ID_FILE"
     fi
     if ! pid="$(wayvnc_pid)"; then
         log "not running"
-        rm -f "$PID_FILE" "$SUPERVISOR_PID_FILE" "$SUPERVISOR_WL_INODE_FILE"
+        rm -f "$PID_FILE" "$SUPERVISOR_PID_FILE" "$SUPERVISOR_WL_ID_FILE"
         return 0
     fi
     kill -TERM "$pid" 2>/dev/null || true
     for _ in $(seq 1 20); do
-        kill -0 "$pid" 2>/dev/null || break
+        pid_is_alive "$pid" || break
         sleep 0.25
     done
-    if kill -0 "$pid" 2>/dev/null; then
+    if pid_is_alive "$pid"; then
         log "wayvnc did not exit on SIGTERM; sending SIGKILL"
         kill -KILL "$pid" 2>/dev/null || true
     fi
-    rm -f "$PID_FILE" "$SUPERVISOR_PID_FILE" "$SUPERVISOR_WL_INODE_FILE" \
+    rm -f "$PID_FILE" "$SUPERVISOR_PID_FILE" "$SUPERVISOR_WL_ID_FILE" \
           "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/wayvncctl"
     log "stopped"
 }
