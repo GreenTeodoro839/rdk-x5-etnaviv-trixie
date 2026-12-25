@@ -1,5 +1,6 @@
 BOARD_HOSTNAME ?= rdk-x5
 BOARD_USER ?= sunrise
+BOARD_TIMEZONE ?= Asia/Shanghai
 BOARD_PASSWORD ?= sunrise
 KERNEL_DEFCONFIG ?= hobot_x5_rdk_ubuntu_defconfig
 KERNEL_FRAGMENT ?= rdk_x5_etnaviv.fragment

@@ -65,9 +65,11 @@ read_mk_var() {
 
 BOARD_HOSTNAME="${BOARD_HOSTNAME:-$(read_mk_var "$BOARD_DIR/board.mk" BOARD_HOSTNAME)}"
 BOARD_USER="${BOARD_USER:-$(read_mk_var "$BOARD_DIR/board.mk" BOARD_USER)}"
+BOARD_TIMEZONE="${BOARD_TIMEZONE:-$(read_mk_var "$BOARD_DIR/board.mk" BOARD_TIMEZONE)}"
 PRIMARY_DTB="${PRIMARY_DTB:-$(read_mk_var "$BOARD_DIR/board.mk" PRIMARY_DTB)}"
 BOARD_HOSTNAME="${BOARD_HOSTNAME:-rdk-x5}"
 BOARD_USER="${BOARD_USER:-sunrise}"
+BOARD_TIMEZONE="${BOARD_TIMEZONE:-Asia/Shanghai}"
 PRIMARY_DTB="${PRIMARY_DTB:-x5-rdk-v1p0.dtb}"
 WAVE5_FW="${WAVE5_FW:-}"
 
@@ -95,7 +97,8 @@ assert_meta_field stages "$STAGES"
 assert_meta_field mesa_version "$MESA_VERSION"
 assert_meta_field board_hostname "$BOARD_HOSTNAME"
 assert_meta_field board_user "$BOARD_USER"
-export MNT BOARD_HOSTNAME
+assert_meta_field board_timezone "$BOARD_TIMEZONE"
+export MNT BOARD_HOSTNAME BOARD_TIMEZONE
 
 if [ -f "$MNT/etc/rdk-x5-build-manifest.txt" ]; then
     log "Image build manifest:"
@@ -110,7 +113,7 @@ for stage in "${stage_list[@]}"; do
         (
             export STAGE_DIR="$stage_dir" MNT REPO_ROOT BOARD BOARD_DIR PROFILE \
                 KERNEL_OUT DEBIAN_SUITE TARGET_ARCH MESA_VERSION WAVE5_FW \
-                BOARD_HOSTNAME BOARD_USER PRIMARY_DTB
+                BOARD_HOSTNAME BOARD_USER BOARD_TIMEZONE PRIMARY_DTB
             set -euo pipefail
             # shellcheck disable=SC1090,SC1091
             source "$stage_dir/verify.sh"

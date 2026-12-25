@@ -4,6 +4,7 @@ udev
 dbus
 kmod
 locales
+tzdata
 sudo
 openssh-server
 openssh-sftp-server

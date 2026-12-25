@@ -3,8 +3,19 @@ set -euo pipefail
 
 USER_NAME="${BOARD_USER:-sunrise}"
 HOSTNAME_NAME="${BOARD_HOSTNAME:-rdk-x5}"
+TIMEZONE_NAME="${BOARD_TIMEZONE:-Asia/Shanghai}"
 
 check_overlay_matches "$STAGE_DIR/overlay"
+
+[ -L "$MNT/etc/localtime" ] || die "/etc/localtime is not a symlink"
+[ "$(readlink "$MNT/etc/localtime")" = "/usr/share/zoneinfo/$TIMEZONE_NAME" ] \
+    || die "/etc/localtime does not point to /usr/share/zoneinfo/$TIMEZONE_NAME"
+[ -f "$MNT/usr/share/zoneinfo/$TIMEZONE_NAME" ] \
+    || die "zoneinfo target /usr/share/zoneinfo/$TIMEZONE_NAME missing"
+[ -f "$MNT/etc/timezone" ] || die "/etc/timezone missing"
+[ "$(cat "$MNT/etc/timezone")" = "$TIMEZONE_NAME" ] \
+    || die "/etc/timezone does not match BOARD_TIMEZONE '$TIMEZONE_NAME'"
+[ "$(stat -c '%a' "$MNT/etc/timezone")" = "644" ] || die "/etc/timezone mode is not 0644"
 
 [ -f "$MNT/etc/hostname" ] || die "/etc/hostname missing"
 [ "$(cat "$MNT/etc/hostname")" = "$HOSTNAME_NAME" ] \
