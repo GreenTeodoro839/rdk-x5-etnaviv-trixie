@@ -17,6 +17,7 @@ CACHE_DIR="${CACHE_DIR:-$REPO_ROOT/cache}"
 OUT_DIR="${OUT_DIR:-$REPO_ROOT/out}"
 KERNEL_SRC="${KERNEL_SRC:-$CACHE_DIR/sources/x5-kernel}"
 HOBOT_DRIVERS_SRC="${HOBOT_DRIVERS_SRC:-$CACHE_DIR/sources/x5-hobot-drivers}"
+CAMSYS_SRC="${CAMSYS_SRC:-$CACHE_DIR/sources/x5-drv-camsys}"
 KERNEL_BUILD="${KERNEL_BUILD:-$WORK_DIR/kernel}"
 KERNEL_OUT="${KERNEL_OUT:-$OUT_DIR/kernel}"
 MESA_ROOT="${MESA_ROOT:-$OUT_DIR/mesa-$MESA_VERSION}"
@@ -67,6 +68,8 @@ else
     printf '  KERNEL_SRC         = %s (not a git checkout yet)\n' "$KERNEL_SRC"
 fi
 printf '  HOBOT_DRIVERS_SRC  = %s (%s)\n' "$HOBOT_DRIVERS_SRC" "$([ -d "$HOBOT_DRIVERS_SRC" ] && echo present || echo missing)"
+printf '  CAMSYS_SRC         = %s (Kconfig: %s)\n' "$CAMSYS_SRC" \
+    "$([ -f "$CAMSYS_SRC/Kconfig" ] && echo present || echo missing)"
 printf '  KERNEL_BUILD       = %s\n' "$KERNEL_BUILD"
 printf '  KERNEL_OUT         = %s (Image: %s, BUILD_MANIFEST.txt: %s)\n' "$KERNEL_OUT" \
     "$([ -f "$KERNEL_OUT/Image" ] && echo present || echo missing)" \

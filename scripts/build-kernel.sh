@@ -17,6 +17,7 @@ KERNEL_SRC="${KERNEL_SRC:-$CACHE_DIR/sources/x5-kernel}"
 KERNEL_BUILD="${KERNEL_BUILD:-$WORK_DIR/kernel}"
 KERNEL_OUT="${KERNEL_OUT:-$OUT_DIR/kernel}"
 HOBOT_DRIVERS_SRC="${HOBOT_DRIVERS_SRC:-$CACHE_DIR/sources/x5-hobot-drivers}"
+CAMSYS_SRC="${CAMSYS_SRC:-$CACHE_DIR/sources/x5-drv-camsys}"
 KERNEL_DEFCONFIG="${KERNEL_DEFCONFIG:-hobot_x5_rdk_ubuntu_defconfig}"
 KERNEL_FRAGMENT="${KERNEL_FRAGMENT:-rdk_x5_etnaviv.fragment}"
 PRIMARY_DTB="${PRIMARY_DTB:-x5-rdk-v1p0.dtb}"
@@ -48,7 +49,23 @@ if [ "$REQUIRE_CLEAN" = "1" ] && [ -n "$KERNEL_DIRTY" ]; then
     die "KERNEL_SRC ($KERNEL_SRC) has uncommitted changes and REQUIRE_CLEAN=1; commit first."
 fi
 
+[ -f "$CAMSYS_SRC/Kconfig" ] || die "CAMSYS_SRC is missing Kconfig (expected x5-drv-camsys checkout): $CAMSYS_SRC"
+CAMSYS_LINK="$KERNEL_SRC/drivers/media/platform/horizon/camsys"
+if [ -L "$CAMSYS_LINK" ]; then
+    ln -sfn "$CAMSYS_SRC" "$CAMSYS_LINK"
+elif [ -e "$CAMSYS_LINK" ]; then
+    die "$CAMSYS_LINK exists and is not a symlink; refusing to overwrite"
+else
+    ln -s "$CAMSYS_SRC" "$CAMSYS_LINK"
+fi
+
+CAMSYS_COMMIT=""
+if [ -d "$CAMSYS_SRC/.git" ]; then
+    CAMSYS_COMMIT="$(git -C "$CAMSYS_SRC" rev-parse HEAD)"
+fi
+
 log "Kernel repo: $KERNEL_SRC (branch=$KERNEL_BRANCH commit=${KERNEL_SHA:0:12}${KERNEL_DIRTY})"
+log "Camsys source: $CAMSYS_SRC (commit=${CAMSYS_COMMIT:0:12})"
 mkdir -p "$KERNEL_BUILD" "$KERNEL_OUT"
 
 if [ ! -f "$KERNEL_BUILD/.config" ] || [ "$RECONFIG" = "1" ]; then
@@ -114,6 +131,9 @@ MANIFEST="$KERNEL_OUT/BUILD_MANIFEST.txt"
     echo "kernel_release=$KREL"
     echo "kernel_branch=$KERNEL_BRANCH"
     echo "kernel_commit=${KERNEL_SHA}${KERNEL_DIRTY}"
+    if [ -n "$CAMSYS_COMMIT" ]; then
+        echo "camsys_commit=$CAMSYS_COMMIT"
+    fi
     if [ -d "$REPO_ROOT/.git" ]; then
         T_SHA="$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
         T_DIRTY=""
@@ -128,6 +148,7 @@ MANIFEST="$KERNEL_OUT/BUILD_MANIFEST.txt"
         "kernel/drivers/gpu/drm/etnaviv/etnaviv.ko" \
         "kernel/drivers/gpu/drm/verisilicon/vs_drm.ko" \
         "kernel/drivers/media/platform/chips-media/wave5/wave5.ko" \
+        "kernel/drivers/misc/verisilicon/gc820/vio_n2d.ko" \
         "extra/bpu_hw_io_x5.ko"; do
         if [ -f "$MOD_DIR/$mod" ]; then
             key="$(basename "$mod" .ko)"

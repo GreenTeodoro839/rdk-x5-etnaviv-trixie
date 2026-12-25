@@ -21,6 +21,7 @@ if [ -n "${KERNEL_OUT:-}" ] && [ -f "$KERNEL_OUT/Image" ]; then
     for mod in \
         "kernel/drivers/gpu/drm/etnaviv/etnaviv.ko" \
         "kernel/drivers/gpu/drm/verisilicon/vs_drm.ko" \
+        "kernel/drivers/misc/verisilicon/gc820/vio_n2d.ko" \
         "kernel/drivers/media/platform/chips-media/wave5/wave5.ko"; do
         cmp -s "$MNT/lib/modules/$KVER/$mod" "$KERNEL_OUT/modules/lib/modules/$KVER/$mod" \
             || die "kernel module mismatch: $mod"

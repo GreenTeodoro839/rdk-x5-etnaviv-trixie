@@ -7,6 +7,9 @@ OUT_DIR   := /mnt/rdk-build/out
 
 KERNEL_SRC        := /mnt/rdk-build/src/x5-kernel
 HOBOT_DRIVERS_SRC := /mnt/rdk-build/src/x5-hobot-drivers
+# Out-of-tree x5-drv-camsys checkout (branch 3.5.0); defaults to $(CACHE_DIR)/sources/x5-drv-camsys.
+# Override CAMSYS_SRC in gitignored local.mk with a host-specific path if checked out elsewhere.
+# CAMSYS_SRC := $(CACHE_DIR)/sources/x5-drv-camsys
 
 # Optional overrides for pre-built kernel/Mesa trees:
 # KERNEL_BUILD := /mnt/rdk-build/out/kbuild
