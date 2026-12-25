@@ -40,7 +40,7 @@ help:
 	  '  make status                       Show git state of both repos & current artifacts' \
 	  '  make kernel [RECONFIG=1]          Build & export kernel Image, DTBs, stripped modules + manifest' \
 	  '  make mesa                         Cross-build Mesa 26.3.3 (vs-drm + M1 patch) into MESA_ROOT' \
-	  '  make rootfs [DESKTOP=1|0]         Build/sync Debian 13 rootfs with Mesa, rdk-wayland & env' \
+	  '  make rootfs [DESKTOP=1|0]         Build/sync Debian 13 rootfs with Mesa, rootfs grow & env' \
 	  '                                    DESKTOP=1 (default) adds labwc 0.20.2 + RPi Wayland shell + wayvnc + greetd' \
 	  '  make image                        Pack SD card image + embedded manifest + .sha256' \
 	  '  make verify-image                 Read-only loop-mount verification of IMG against repo/KERNEL_OUT' \

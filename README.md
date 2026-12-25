@@ -110,6 +110,8 @@ make deploy-tools  BOARD=sunrise@192.168.0.x
 
 ## 板上启动与验收
 
+镜像默认保持 `/home/sunrise` 干净（不预装测试/压测文件）；需要做 Wayland/WebGL 压测或扫描验收时，在开发机执行 `make deploy-tools BOARD=sunrise@192.168.0.x` 按需推送后再运行：
+
 ```bash
 ~/rdk-wayland/run-chromium
 RDK_MODE=1920x1080@30Hz ~/rdk-wayland/run-chromium

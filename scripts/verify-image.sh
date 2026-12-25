@@ -79,7 +79,7 @@ grep -Fq '/usr/local/lib/aarch64-linux-gnu/libGLX_mesa.so.0' <<<"$LD_CACHE_STRIN
     || die "ld.so.cache does not include libGLX_mesa.so.0"
 echo "  OK: libGLX_mesa.so.0 present + in ld.so.cache"
 
-log "Verifying /etc/environment, modprobe blacklists, Wave5 firmware, and rdk-wayland toolkit ..."
+log "Verifying /etc/environment, modprobe blacklists, Wave5 firmware, and clean /home/sunrise ..."
 grep -qx 'ETNA_MESA_DEBUG=no_ts' "$MNT/etc/environment" || die "ETNA_MESA_DEBUG=no_ts missing from /etc/environment"
 grep -qx 'blacklist galcore' "$MNT/etc/modprobe.d/blacklist-galcore.conf" || die "blacklist-galcore.conf missing"
 grep -qx 'blacklist hobot_vpu' "$MNT/etc/modprobe.d/blacklist-hobot-vpu.conf" || die "blacklist-hobot-vpu.conf missing"
@@ -87,11 +87,11 @@ if [ -n "${WAVE5_FW:-}" ] && [ -f "$WAVE5_FW" ]; then
     cmp -s "$MNT/lib/firmware/cnm/wave521cl_x5_codec_fw.bin" "$WAVE5_FW" || die "Wave5 VPU firmware mismatch"
     echo "  OK: /lib/firmware/cnm/wave521cl_x5_codec_fw.bin matches $WAVE5_FW"
 fi
-for f in run-chromium verify check-scanout.py weston-rgb565.ini bands.html; do
-    cmp -s "$MNT/home/sunrise/rdk-wayland/$f" "$REPO_ROOT/tools/rdk-wayland/$f" || die "rdk-wayland/$f mismatch"
+for clutter in rdk-wayland test-etnaviv-wayland.sh webgl-bench.html webgl-test.html webgl_server.py; do
+    [ ! -e "$MNT/home/sunrise/$clutter" ] \
+        || die "test/benchmark clutter should not be baked into /home/sunrise/$clutter"
 done
-[ -f "$MNT/home/sunrise/webgl-bench.html" ] || die "webgl-bench.html missing"
-echo "  OK: /etc/environment, blacklists, and rdk-wayland toolkit match repository"
+echo "  OK: /etc/environment, blacklists match repository, and /home/sunrise has no test clutter"
 
 log "Verifying /etc/machine-id is cleared for unique per-board first-boot ID ..."
 [ -f "$MNT/etc/machine-id" ] || die "/etc/machine-id missing"

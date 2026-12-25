@@ -25,8 +25,6 @@ SEC_MIRROR="${SEC_MIRROR:-https://deb.debian.org/debian-security}"
 BOARD_REF="${BOARD_REF:-/mnt/rdk-build/board-ref}"
 MESA_ROOT="${MESA_ROOT:-}"
 WAVE5_FW="${WAVE5_FW:-/mnt/rdk-build/out/wave521cl_x5_codec_fw.bin}"
-WAYLAND_TOOLS="${WAYLAND_TOOLS:-$REPO_ROOT/tools/rdk-wayland}"
-BENCH_SRC="${BENCH_SRC:-$REPO_ROOT/legacy-x11-galcore/rdk-chromium-egl}"
 DESKTOP="${DESKTOP:-1}"
 DESKTOP_SRC="$REPO_ROOT/desktop"
 DEBOOTSTRAP="/usr/sbin/debootstrap"
@@ -405,7 +403,7 @@ cat > "$ROOTFS/etc/modprobe.d/blacklist-hobot-vpu.conf" <<'EOF'
 blacklist hobot_vpu
 EOF
 
-log "Installing weston.ini, test helper and WebGL benchmark pages ..."
+log "Installing weston.ini and cleaning legacy test/benchmark files from /home/sunrise ..."
 SUNRISE_UID="$(in_chroot id -u sunrise)"
 SUNRISE_GID="$(in_chroot id -g sunrise)"
 install -d -m 0755 "$ROOTFS/home/sunrise" "$ROOTFS/home/sunrise/.config"
@@ -429,189 +427,25 @@ name=HDMI-A-1
 mode=preferred
 transform=normal
 EOF
-
-cat > "$ROOTFS/home/sunrise/test-etnaviv-wayland.sh" <<'EOF'
-#!/bin/bash
-# RDK X5 etnaviv + Wayland diagnostic / launch helper
-# Usage: test-etnaviv-wayland.sh [diag|weston|cage|glmark2|kmscube|chromium|bench]
-set -u
-
-export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-
-ensure_runtime_dir() {
-    mkdir -p "$XDG_RUNTIME_DIR"
-    chmod 700 "$XDG_RUNTIME_DIR"
-}
-
-diag() {
-    echo "=== Kernel ==="
-    uname -a
-    echo
-    echo "=== DRM / etnaviv modules ==="
-    for m in etnaviv drm vs_drm vs-x5-syscon-bridge sii902x galcore; do
-        mod="${m//-/_}"
-        if [ -d "/sys/module/$mod" ]; then
-            echo "  loaded:     $m"
-        else
-            echo "  not loaded: $m"
-        fi
-    done
-    echo
-    echo "=== /dev/dri ==="
-    ls -l /dev/dri 2>&1
-    echo
-    echo "=== DRM devices (sysfs) ==="
-    for c in /sys/class/drm/card[0-9]*; do
-        [ -e "$c" ] || continue
-        echo "-- $(basename "$c") --"
-        cat "$c/device/uevent" 2>/dev/null
-        [ -r "$c/device/gpu" ] && echo "gpu: $(cat "$c/device/gpu")"
-        [ -d "$c/device/driver" ] && echo "driver: $(readlink -f "$c/device/driver")"
-    done
-    echo
-    echo "=== Loaded modules (drm/gpu/etnaviv) ==="
-    lsmod 2>/dev/null | grep -Ei 'etnaviv|drm|kmsro|galcore|vivante|vs_' || true
-    echo
-    echo "=== modetest (libdrm-tests) ==="
-    if command -v modetest >/dev/null 2>&1; then
-        modetest -M etnaviv 2>&1 | head -n 40
-    else
-        echo "modetest not installed"
-    fi
-    echo
-    echo "=== Firmware / regulator ==="
-    dmesg 2>/dev/null | grep -Ei 'etnaviv|kmsro|drm|galcore|firmware' | tail -n 30
-    echo
-    echo "=== EGL / GL information ==="
-    if command -v eglinfo >/dev/null 2>&1; then
-        if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]; then
-            echo "--- eglinfo -p wayland ---"
-            eglinfo -p wayland -B 2>&1 | head -n 60
-        else
-            echo "(no Wayland socket at $XDG_RUNTIME_DIR/${WAYLAND_DISPLAY:-<unset>}; skipping wayland eglinfo)"
-        fi
-        echo "--- eglinfo -p surfaceless ---"
-        eglinfo -p surfaceless -B 2>&1 | head -n 60
-    else
-        echo "eglinfo not installed (install mesa-utils)"
-    fi
-    echo
-    echo "=== Installed Mesa / graphics versions ==="
-    dpkg -l 2>/dev/null | grep -Ei 'mesa|libgallium|weston|cage|chromium|glmark2|kmscube' | grep '^ii' || true
-}
-
-run_weston() {
-    ensure_runtime_dir
-    exec weston --config="$HOME/.config/weston.ini" --log="$HOME/weston.log" "$@"
-}
-
-run_cage() {
-    ensure_runtime_dir
-    if [ "$#" -eq 0 ]; then
-        set -- glmark2-es2-wayland
-    fi
-    exec cage -- "$@"
-}
-
-run_glmark2() {
-    ensure_runtime_dir
-    exec glmark2-es2-wayland "$@"
-}
-
-run_kmscube() {
-    ensure_runtime_dir
-    exec kmscube "$@"
-}
-
-run_chromium() {
-    ensure_runtime_dir
-    exec chromium \
-        --ozone-platform=wayland \
-        --ignore-gpu-blocklist \
-        --use-gl=angle \
-        --use-angle=gl-egl \
-        --enable-features=UseOzonePlatform \
-        "$@"
-}
-
-run_bench() {
-    ensure_runtime_dir
-    local page="${1:-webgl-bench.html}"
-    echo "Starting WebGL server on 127.0.0.1:8123 (page: $page) ..."
-    ( cd "$HOME" && python3 webgl_server.py ) &
-    local spid=$!
-    sleep 1
-    chromium \
-        --ozone-platform=wayland \
-        --ignore-gpu-blocklist \
-        --use-gl=angle \
-        --use-angle=gl-egl \
-        --enable-features=UseOzonePlatform \
-        "http://127.0.0.1:8123/$page"
-    wait "$spid" 2>/dev/null || true
-    if [ -f /tmp/webgl-report.json ]; then
-        echo "=== /tmp/webgl-report.json ==="
-        cat /tmp/webgl-report.json
-        echo
-    fi
-}
-
-case "${1:-diag}" in
-    diag|--diag)   diag ;;
-    weston)        shift; run_weston "$@" ;;
-    cage)          shift; run_cage "$@" ;;
-    glmark2|glmark) shift; run_glmark2 "$@" ;;
-    kmscube)       shift; run_kmscube "$@" ;;
-    chromium)      shift; run_chromium "$@" ;;
-    bench)         shift; run_bench "$@" ;;
-    -h|--help)
-        cat <<'USAGE'
-Usage: test-etnaviv-wayland.sh [COMMAND] [ARGS...]
-
-Commands:
-  diag      Print kernel/module/DRM/EGL/Mesa diagnostics (default)
-  weston    Launch weston with ~/.config/weston.ini (DRM backend)
-  cage      Launch cage Wayland kiosk compositor (default app: glmark2-es2-wayland)
-  glmark2   Run glmark2-es2-wayland on the current Wayland session
-  kmscube   Run kmscube directly on DRM/KMS (no compositor needed)
-  chromium  Launch Chromium with Wayland/EGL and GPU blocklist ignored
-  bench     Start webgl_server.py and open WebGL benchmark in Chromium
-USAGE
-        ;;
-    *) echo "Unknown command: $1 (try --help)" >&2; exit 2 ;;
-esac
-EOF
-chmod 0755 "$ROOTFS/home/sunrise/test-etnaviv-wayland.sh"
 chmod 0644 "$ROOTFS/home/sunrise/.config/weston.ini"
 
-for f in webgl-bench.html webgl-test.html webgl_server.py; do
-    if [ -f "$BENCH_SRC/$f" ]; then
-        cp -f "$BENCH_SRC/$f" "$ROOTFS/home/sunrise/$f"
-    else
-        log "WARNING: benchmark file $BENCH_SRC/$f not found, skipping"
-    fi
-done
+# Keep /home/sunrise clean (benchmark/verify tools can be pushed on demand via
+# `make deploy-tools BOARD=sunrise@<ip>`). Also purge stale copies on reused rootfs.
+rm -rf "$ROOTFS/home/sunrise/rdk-wayland" \
+    "$ROOTFS/home/sunrise/test-etnaviv-wayland.sh" \
+    "$ROOTFS/home/sunrise/webgl-bench.html" \
+    "$ROOTFS/home/sunrise/webgl-test.html" \
+    "$ROOTFS/home/sunrise/webgl_server.py"
 chown -R "$SUNRISE_UID:$SUNRISE_GID" "$ROOTFS/home/sunrise"
 
 # ---------------------------------------------------------------------------
-# 7b. Optional Mesa 26.3.3 overlay, rdk-wayland toolkit, antenna switch, env
+# 7b. Optional Mesa 26.3.3 overlay, antenna switch, rootfs grow, env
 # ---------------------------------------------------------------------------
 if [ -n "$MESA_ROOT" ] && [ -d "$MESA_ROOT/usr" ]; then
     log "Overlaying Mesa 26.3.3 from $MESA_ROOT ..."
     rsync -a --no-owner --no-group --chown=root:root "$MESA_ROOT/usr/" "$ROOTFS/usr/"
     [ -d "$MESA_ROOT/etc" ] && rsync -a --no-owner --no-group --chown=root:root "$MESA_ROOT/etc/" "$ROOTFS/etc/"
     in_chroot /sbin/ldconfig
-fi
-
-if [ -d "$WAYLAND_TOOLS" ]; then
-    log "Installing rdk-wayland toolkit into /home/sunrise/rdk-wayland ..."
-    install -d -m 0755 "$ROOTFS/home/sunrise/rdk-wayland"
-    for f in run-chromium verify check-scanout.py weston-rgb565.ini bands.html wlr-randr.copyright; do
-        [ -f "$WAYLAND_TOOLS/$f" ] && cp -f "$WAYLAND_TOOLS/$f" "$ROOTFS/home/sunrise/rdk-wayland/$f"
-    done
-    [ -f "$WAYLAND_TOOLS/webgl-bench.html" ] && cp -f "$WAYLAND_TOOLS/webgl-bench.html" "$ROOTFS/home/sunrise/webgl-bench.html"
-    chmod 0755 "$ROOTFS/home/sunrise/rdk-wayland"/{run-chromium,verify,check-scanout.py} 2>/dev/null || true
-    chown -R "$SUNRISE_UID:$SUNRISE_GID" "$ROOTFS/home/sunrise/rdk-wayland" "$ROOTFS/home/sunrise/webgl-bench.html" 2>/dev/null || true
 fi
 
 if [ -f "$REPO_ROOT/systemd/rdk-wifi-antenna.service" ] && [ -f "$REPO_ROOT/systemd/switch_antenna" ]; then
