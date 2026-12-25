@@ -10,6 +10,23 @@ chown root:root "$ROOTFS/etc/greetd/config.toml.tmp"
 chmod 0644 "$ROOTFS/etc/greetd/config.toml.tmp"
 mv "$ROOTFS/etc/greetd/config.toml.tmp" "$ROOTFS/etc/greetd/config.toml"
 
+in_chroot id -u _greetd >/dev/null 2>&1 || die "_greetd user missing (greetd package not installed)"
+GREETER_GROUPS="video,render,input"
+for grp in video render input; do
+    in_chroot getent group "$grp" >/dev/null 2>&1 || in_chroot groupadd "$grp"
+done
+if in_chroot getent group seatd >/dev/null 2>&1; then
+    GREETER_GROUPS="${GREETER_GROUPS},seatd"
+fi
+in_chroot usermod -a -G "$GREETER_GROUPS" _greetd
+GREETD_HOME="$(awk -F: '$1 == "_greetd" {print $6; exit}' "$ROOTFS/etc/passwd")"
+case "$GREETD_HOME" in
+    /var/*|/home/*)
+        install -d -m 0700 "$ROOTFS$GREETD_HOME"
+        chown "$(in_chroot id -u _greetd):$(in_chroot id -g _greetd)" "$ROOTFS$GREETD_HOME"
+        ;;
+esac
+
 in_chroot apt-get autoremove --purge -y
 in_chroot apt-get check
 

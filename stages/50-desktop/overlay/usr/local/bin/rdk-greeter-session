@@ -1,0 +1,22 @@
+#!/bin/sh
+# rdk-greeter-session — graphical gtkgreet login screen inside a minimal labwc
+# compositor, launched by greetd's [default_session] as user _greetd on VT1.
+#
+# Display mode, wallpaper and gtkgreet itself are started by
+# /etc/greetd/labwc/autostart, which also runs `labwc --exit` as soon as gtkgreet
+# finishes so greetd can immediately hand VT1 to the user's desktop session.
+set -u
+
+RDK_WAYLAND_LOG_TAG=rdk-greeter-session
+# shellcheck source=stages/50-desktop/overlay/usr/local/lib/rdk-wayland-env.sh
+. /usr/local/lib/rdk-wayland-env.sh
+
+export GDK_BACKEND=wayland
+if [ -z "${HOME:-}" ] || [ ! -w "$HOME" ]; then
+    XDG_CACHE_HOME="${XDG_RUNTIME_DIR}/.cache"
+    export XDG_CACHE_HOME
+    mkdir -p "$XDG_CACHE_HOME" 2>/dev/null || true
+fi
+
+rdk_wayland_log "starting greeter labwc (config: /etc/greetd/labwc)"
+exec /usr/bin/labwc -C /etc/greetd/labwc

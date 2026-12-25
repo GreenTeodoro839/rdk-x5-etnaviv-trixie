@@ -13,7 +13,11 @@ from `stages/50-desktop/overlay/`:
 | Source path | Target destination (owner) |
 | --- | --- |
 | `stages/50-desktop/overlay/etc/default/rdk-desktop` | `/etc/default/rdk-desktop` (root) — output mode/headless fallback knobs (VNC lives in `/etc/wayvnc/config`) |
-| `stages/50-desktop/overlay/usr/local/bin/rdk-desktop-session` | `/usr/local/bin/rdk-desktop-session` (root, 0755) — session launcher: DRM/headless backend selection, seat handling, env exports (`XDG_CURRENT_DESKTOP=LXDE`, `XDG_MENU_PREFIX=rpd-`, `XCURSOR_THEME=PiXtrix`), execs `labwc` |
+| `stages/50-desktop/overlay/usr/local/bin/rdk-desktop-session` | `/usr/local/bin/rdk-desktop-session` (root, 0755) — desktop session launcher: sources `rdk-wayland-env.sh`, sets LXDE session identity (`XDG_MENU_PREFIX=rpd-`, `GDK_BACKEND=wayland,x11`, Qt/MOZ/SDL Wayland vars), guarantees D-Bus session bus, execs `labwc` |
+| `stages/50-desktop/overlay/usr/local/lib/rdk-wayland-env.sh` | `/usr/local/lib/rdk-wayland-env.sh` (root, 0644) — POSIX `sh` helper shared by `rdk-desktop-session` and `rdk-greeter-session`: `XDG_RUNTIME_DIR` fallback, `/etc/default/rdk-desktop` defaults, `WLR_RENDERER=gles2` / `ETNA_MESA_DEBUG=no_ts` / `LABWC_FALLBACK_OUTPUT=NOOP-fallback`, libseat (`systemd-logind` vs `seatd`) selection, DRM card detection (`WLR_DRM_DEVICES`) and headless etnaviv fallback (`WLR_BACKENDS=headless` + `WLR_RENDER_DRM_DEVICE`) |
+| `stages/50-desktop/overlay/usr/local/bin/rdk-greeter-session` | `/usr/local/bin/rdk-greeter-session` (root, 0755) — `greetd` `[default_session]` launcher (`_greetd` user): sources `rdk-wayland-env.sh`, sets `GDK_BACKEND=wayland` (and runtime `XDG_CACHE_HOME` fallback when `_greetd` HOME is unwritable), execs `labwc -C /etc/greetd/labwc` |
+| `stages/50-desktop/overlay/etc/greetd/labwc/{rc.xml,environment,autostart}` | `/etc/greetd/labwc/` — minimal PiXtrix `rc.xml` (no root menu, no window switcher), greeter `environment` (`GTK_THEME=PiXtrix`, `XCURSOR_*`, `GDK_BACKEND=wayland`), and executable `autostart` (0755): applies `/etc/xdg/labwc-greeter/config.kanshi` via `kanshi -c` if present, else `/etc/default/rdk-desktop` output mode via `wlr-randr` (`NOOP-fallback` when headless); starts `swaybg` (`sunrise.jpg`), then `( gtkgreet -l -c /usr/local/bin/rdk-desktop-session -s /etc/greetd/gtkgreet.css; labwc --exit ) &` so the greeter compositor exits immediately once `gtkgreet` finishes |
+| `stages/50-desktop/overlay/etc/greetd/{gtkgreet.css,environments}` | `/etc/greetd/` — GTK3 stylesheet for `gtkgreet` (`sunrise.jpg` background, translucent `#body` card, valid GTK3 CSS only; icon/font/theme defaults also come from `/etc/gtk-3.0/settings.ini` and `GTK_THEME=PiXtrix`) and session command list (`/usr/local/bin/rdk-desktop-session`) |
 | `stages/50-desktop/overlay/etc/xdg/labwc/rc.xml` | `/etc/xdg/labwc/rc.xml` + seeded `~/.config/labwc/rc.xml` — `<openbox_config xmlns="http://openbox.org/3.4/rc">` root (required by `librpcc_pipanel.so`'s XPath `/o:openbox_config/o:theme`), PiXtrix theme (`cornerRadius 0`, `Nunito Sans` 11 Light), Root Left Press no-op / Right Press `root-menu`, `Super_L` smenu |
 | `packages/rdk-rpcc-about/src/rdk-rpcc-about.c` | Cross-compiled by `packages/rdk-rpcc-about/Makefile` to `/usr/lib/aarch64-linux-gnu/rpcc/librpcc_about.so`; upstream RPi binary diverted to `/usr/lib/aarch64-linux-gnu/rpcc-diverted/librpcc_about.so.rpi` (outside `rpcc/`, because `rpcc` loads every file in its plugin directory) via `dpkg-divert --package rdk-x5-desktop --add --rename`. Reads `/sys/firmware/devicetree/base/model`, `/sys/class/socinfo/{ddr_size,ddr_type,ddr_freq,soc_name,board_id,soc_uid}`, `/etc/machine-id`, `/etc/rdk-x5-build-manifest.txt` and apt history |
 | `stages/50-desktop/overlay/etc/xdg/labwc/menu.xml` | `/etc/xdg/labwc/menu.xml` + seeded `~/.config/labwc/menu.xml` — root menu (Terminal, Chromium, File Manager, Geany, pavucontrol, Appearance via `rpcc desktop`, Reconfigure, `pishutdown`) |
@@ -34,7 +38,7 @@ from `stages/50-desktop/overlay/`:
 | `stages/50-desktop/overlay/etc/wayvnc/config` | `/etc/wayvnc/config` (root:vnc 0640, dir 0750) — dual-stack `::` port `5900`, `enable_auth=true`, `enable_pam=true`, `relax_encryption=true` |
 | `stages/50-desktop/overlay/etc/systemd/system/wayvnc.service.d/rdk-x5.conf` | Drop-in over RPi `wayvnc.service`: skips `wayvnc-run.sh` (`/etc/default/keyboard` & Pi-only `WAYVNC_CMA`), exports `ETNA_MESA_DEBUG=no_ts`, runs `wayvnc --detached --gpu --render-cursor` directly |
 | `stages/50-desktop/overlay/etc/systemd/system/wayvnc-control.service.d/rdk-x5.conf` | Waits briefly for `/run/wayvnc/wayvncctl.sock` and runs `/usr/sbin/wayvnc-control.py` under `/usr/bin/python3` |
-| `stages/50-desktop/templates/greetd.config.toml` | Rendered with `sed` substituting `@BOARD_USER@` → `$BOARD_USER` to `/etc/greetd/config.toml` (`root:root 0644`) — `vt = 1`, once-per-boot auto-login of the configured board user, `tuigreet` fallback; `verify.sh` compares against the rendered template |
+| `stages/50-desktop/templates/greetd.config.toml` | Rendered with `sed` substituting `@BOARD_USER@` → `$BOARD_USER` to `/etc/greetd/config.toml` (`root:root 0644`) — `vt = 1`, once-per-boot auto-login of the configured board user (`[initial_session]`), graphical `gtkgreet`-on-`labwc` fallback (`[default_session]`, `command = "/usr/local/bin/rdk-greeter-session"`, `user = "_greetd"`); `verify.sh` compares against the rendered template |
 | `stages/50-desktop/overlay/etc/polkit-1/rules.d/50-rdk-networkmanager.rules` | `/etc/polkit-1/rules.d/50-rdk-networkmanager.rules` — allows `netdev`/`sudo` members all `org.freedesktop.NetworkManager.*` actions |
 | `packages/rdk-wayvnc-compat/` | Builds and installs the empty `rdk-wayvnc-no-raspi-config` `.deb` (`Provides: raspi-config (= 99999999+1)`) before `packages.list` runs |
 | `packages/rdk-raindrop-compat/` | Builds and installs the empty `rdk-raindrop-no-lightdm` `.deb` (`Provides: lightdm (= 99999999+1)`) before `packages.list` runs so `raindrop` (`rpcc` Screens/Display tab) installs cleanly without pulling in real `lightdm` |
@@ -127,6 +131,17 @@ receive Raspberry Pi APT source/pin/key files (`40-kiosk/verify.sh` asserts this
 - **Seats**: under greetd the PAM/logind seat0 session is active, so libseat
   uses systemd-logind; the launcher only forces `LIBSEAT_BACKEND=seatd`
   when there is no logind session (the board user is in the `seatd` group).
+- **Graphical greeter on logout (`gtkgreet` on `labwc`)**: boot auto-login stays
+  on `[initial_session]` (`@BOARD_USER@` → `rdk-desktop-session`). After logout,
+  `[default_session]` runs `/usr/local/bin/rdk-greeter-session` as `_greetd`,
+  starting `labwc -C /etc/greetd/labwc` with the same shared DRM/headless/seat
+  setup (`rdk-wayland-env.sh`). `_greetd` is added to `video`, `render`, `input`
+  (and `seatd` when present) by `post-install.sh`. `gtkgreet` authenticates via
+  `greetd` PAM and runs `/usr/local/bin/rdk-desktop-session` directly (`-c`);
+  when it exits, autostart's `labwc --exit` tears down the greeter compositor so
+  `greetd` can immediately start the user session on VT1. Pure Wayland — neither
+  `xserver-xorg` nor `lightdm` is installed (`rdk-raindrop-no-lightdm` remains
+  intact, and `verify.sh` checks both forbidden packages).
 - **VNC auth & per-board keys**: upstream `wayvnc-generate-keys.service`
   generates per-board PKCS#1 RSA and ECDSA P-384 TLS credentials on first boot
   into `/etc/wayvnc/` (`root:vnc 0640`) — keys are never pre-generated into the

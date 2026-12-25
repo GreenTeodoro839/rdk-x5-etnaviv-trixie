@@ -119,7 +119,7 @@ RDK_MODE=1920x1080@60Hz ~/rdk-wayland/run-chromium
 
 ## 桌面与远程桌面摘要（`PROFILE=desktop`）
 
-- **登录与会话**：greetd 在 VT1 首次自动登录 `$BOARD_USER`（默认 `sunrise`，由 `templates/greetd.config.toml` 渲染）进入 `/usr/local/bin/rdk-desktop-session`（labwc 0.20.2 + `wf-panel-pi` + `pcmanfm-pi` + `lxterminal` + `geany` + `lxpolkit` + `xsettingsd` + PipeWire 音频，PiXtrix 主题），注销后回到 `tuigreet`；`getty@tty1` 已 mask。首次构建即写入干净的 `~/.config` 种子（源自 `/etc` 配置），无任何旧桌面迁移逻辑。
+- **登录与会话**：greetd 在 VT1 首次自动登录 `$BOARD_USER`（默认 `sunrise`，由 `templates/greetd.config.toml` 渲染）进入 `/usr/local/bin/rdk-desktop-session`（labwc 0.20.2 + `wf-panel-pi` + `pcmanfm-pi` + `lxterminal` + `geany` + `lxpolkit` + `xsettingsd` + PipeWire 音频，PiXtrix 主题），注销后回到图形登录界面 `gtkgreet`（在轻量 `labwc` greeter 会话 `/usr/local/bin/rdk-greeter-session` 中运行，由 `_greetd` 用户执行）；`getty@tty1` 已 mask。首次构建即写入干净的 `~/.config` 种子（源自 `/etc` 配置），无任何旧桌面迁移逻辑。
 - **APT 白名单 pin**：默认 `archive.raspberrypi.com` 优先级 `-1`，仅白名单（`labwc`、`libwlroots-0.20`、`wayvnc 0.10.x` 及配套 `libneatvnc1`/`libaml1`/FFmpeg、面板插件、`pcmanfm-pi`、`PiXtrix` 等）以 `990` 放行；`libwayland*` 单独从 `trixie-backports` 以 `990` 安装；Mesa、Chromium 等保持 Debian 源。`gpgv` 在安装 RPi 源之前装好并通过 `99rpi-gpgv` 验签。
 - **显示与 Headless VNC**：默认 `RDK_DESKTOP_MODE=1280x720@60Hz`（`dc8000Nano` 0-underflow 实测模式），autostart 通过 `wlr-randr` 和 kanshi 处理热插拔模式保持。未接 HDMI 时自动切 `WLR_BACKENDS=headless` + `NOOP-fallback` 虚拟输出，wayvnc 仍可 GPU 合成抓屏。
 - **wayvnc 0.10.x**：采用 RPi 原生 systemd 服务与 `SCM_RIGHTS` fd 传递附着桌面 Wayland socket；首次开机由 `wayvnc-generate-keys.service` 生成独立密钥（镜像内不预生成 `.pem`）。认证启用 PAM 系统账号密码（`pam_unix` + `pam_allow_desktopuser.so`），监听 `5900`（`::` 双栈），支持 RSA-AES 与 VeNCrypt/TLS（`relax_encryption=true`，兼容 TigerVNC/RealVNC/Remmina/macOS 屏幕共享）。登录凭据为 Linux 账号（如 `sunrise` 及其密码）。

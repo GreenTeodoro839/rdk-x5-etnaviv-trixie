@@ -7,8 +7,8 @@
 #   1. greetd starts [initial_session] exactly once per boot (tracked by its
 #      runfile in /run) -> auto-login the configured board user straight into the desktop.
 #   2. When that session ends (desktop exit / logout), greetd starts
-#      [default_session] instead -> tuigreet greeter on VT1; log in again
-#      with the configured board user password to return to the desktop.
+#      [default_session] instead -> graphical gtkgreet on a minimal labwc
+#      compositor on VT1; log in with a user account to return to the desktop.
 
 [terminal]
 vt = 1
@@ -20,8 +20,8 @@ source_profile = true
 command = "/usr/local/bin/rdk-desktop-session"
 user = "@BOARD_USER@"
 
-# Debian's greetd package creates the "_greetd" system user; tuigreet is a
-# console (TUI) greeter and needs neither DRM nor input device access.
+# Debian's greetd package creates the "_greetd" system user; 50-desktop adds it
+# to video/render/input (and seatd) so labwc + gtkgreet can use DRM and input.
 [default_session]
-command = "tuigreet --time --remember --cmd /usr/local/bin/rdk-desktop-session"
+command = "/usr/local/bin/rdk-greeter-session"
 user = "_greetd"

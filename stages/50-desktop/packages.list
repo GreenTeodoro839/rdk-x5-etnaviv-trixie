@@ -61,7 +61,7 @@ xsettingsd
 # VNC (wayvnc 0.10.x from RPi 990 allowlist) + Wayland tools / greeter (Debian Trixie).
 wayvnc
 greetd
-tuigreet
+gtkgreet
 wlr-randr
 kanshi
 swaybg

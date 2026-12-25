@@ -1,0 +1,52 @@
+#!/bin/sh
+# Greeter labwc autostart (config dir /etc/greetd/labwc, user _greetd).
+# Runs with WAYLAND_DISPLAY set and rdk-greeter-session's environment inherited.
+
+log() { printf '[rdk-greeter] %s\n' "$*" >&2; }
+
+if [ -r /etc/default/rdk-desktop ]; then
+    # shellcheck source=/dev/null
+    . /etc/default/rdk-desktop
+fi
+
+mode="${RDK_DESKTOP_MODE:-1280x720@60Hz}"
+output="${RDK_DESKTOP_OUTPUT:-HDMI-A-1}"
+headless_mode="${RDK_HEADLESS_MODE:-1280x720@60Hz}"
+
+case "$output" in
+    ''|-*|*[!A-Za-z0-9-]*) output=HDMI-A-1 ;;
+esac
+case "$mode" in
+    native) ;;
+    ''|-*|*[!0-9x@.Hz]*) mode=1280x720@60Hz ;;
+esac
+case "$headless_mode" in
+    ''|-*|*[!0-9x@.Hz]*) headless_mode=1280x720@60Hz ;;
+esac
+
+if [ -f /etc/xdg/labwc-greeter/config.kanshi ] && command -v kanshi >/dev/null 2>&1; then
+    kanshi -c /etc/xdg/labwc-greeter/config.kanshi >/dev/null 2>&1 &
+elif command -v wlr-randr >/dev/null 2>&1; then
+    if wlr-randr --output NOOP-fallback --custom-mode "$headless_mode" >/dev/null 2>&1; then
+        log "headless: NOOP-fallback set to ${headless_mode}"
+    elif [ "$mode" != native ]; then
+        wlr-randr --output "$output" --mode "$mode" >/dev/null 2>&1 \
+            || wlr-randr --output "$output" --mode "${mode%%@*}" >/dev/null 2>&1 \
+            || log "could not apply ${mode} on ${output}; keeping preferred mode"
+    fi
+fi
+
+if command -v swaybg >/dev/null 2>&1; then
+    if [ -f /usr/share/rpd-wallpaper/sunrise.jpg ]; then
+        swaybg -o '*' -i /usr/share/rpd-wallpaper/sunrise.jpg -m fill >/dev/null 2>&1 &
+    else
+        swaybg -o '*' -c '#181a20' >/dev/null 2>&1 &
+    fi
+fi
+
+# Tear down the greeter compositor the moment gtkgreet finishes (successful
+# login or exit) so greetd can start the user's session on VT1 immediately.
+(
+    gtkgreet -l -c /usr/local/bin/rdk-desktop-session -s /etc/greetd/gtkgreet.css
+    labwc --exit
+) &

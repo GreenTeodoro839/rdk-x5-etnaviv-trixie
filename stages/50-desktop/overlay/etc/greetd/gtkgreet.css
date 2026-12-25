@@ -1,0 +1,46 @@
+window {
+    background-image: url("file:///usr/share/rpd-wallpaper/sunrise.jpg");
+    background-size: cover;
+    background-position: center;
+}
+
+#body {
+    background-color: rgba(24, 26, 32, 0.82);
+    color: #f4f5f7;
+    border-radius: 12px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    padding: 28px 36px;
+    margin: 24px;
+}
+
+#body label {
+    color: #f4f5f7;
+}
+
+#body entry,
+#body combobox,
+#body button {
+    background-color: rgba(255, 255, 255, 0.12);
+    color: #ffffff;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    padding: 8px 14px;
+}
+
+#body entry {
+    background-color: rgba(16, 18, 24, 0.85);
+}
+
+#body entry:focus {
+    border-color: #6aa4ff;
+    background-color: rgba(16, 18, 24, 0.95);
+}
+
+#body button:hover {
+    background-color: rgba(106, 164, 255, 0.35);
+    border-color: rgba(106, 164, 255, 0.75);
+}
+
+#body button:active {
+    background-color: rgba(106, 164, 255, 0.55);
+}

@@ -11,6 +11,34 @@ cmp -s "$MNT/etc/greetd/config.toml" \
     || die "/etc/greetd/config.toml differs from rendered template for user '$USER_NAME'"
 [ "$(stat -c '%a' "$MNT/etc/greetd/config.toml")" = "644" ] \
     || die "/etc/greetd/config.toml mode is not 0644"
+grep -q '^command = "/usr/local/bin/rdk-greeter-session"$' "$MNT/etc/greetd/config.toml" \
+    || die "/etc/greetd/config.toml does not use rdk-greeter-session for default_session"
+grep -q '^user = "_greetd"$' "$MNT/etc/greetd/config.toml" \
+    || die "/etc/greetd/config.toml default_session user is not _greetd"
+for exe in /usr/local/bin/rdk-greeter-session /etc/greetd/labwc/autostart; do
+    [ -x "$MNT$exe" ] || die "$exe is not executable"
+done
+grep -qxF '/usr/local/bin/rdk-desktop-session' "$MNT/etc/greetd/environments" \
+    || die "/etc/greetd/environments does not list /usr/local/bin/rdk-desktop-session"
+grep -q 'gtkgreet -l' "$MNT/etc/greetd/labwc/autostart" \
+    || die "/etc/greetd/labwc/autostart does not launch gtkgreet -l"
+grep -q 'labwc --exit' "$MNT/etc/greetd/labwc/autostart" \
+    || die "/etc/greetd/labwc/autostart does not exit labwc after gtkgreet finishes"
+grep -q '_greetd' "$MNT/etc/passwd" || die "_greetd user missing from /etc/passwd"
+for grp in video render input; do
+    awk -F: -v g="$grp" -v u=_greetd \
+        '$1==g {n=split($4,a,","); for(i=1;i<=n;i++) if(a[i]==u) found=1} END{exit !found}' \
+        "$MNT/etc/group" || die "user _greetd missing from group $grp in /etc/group"
+done
+
+python3 - "$MNT/etc/greetd/labwc/rc.xml" <<'EOF_PY'
+import sys
+import xml.etree.ElementTree as ET
+ns_uri = 'http://openbox.org/3.4/rc'
+root = ET.parse(sys.argv[1]).getroot()
+assert root.tag == '{%s}openbox_config' % ns_uri, \
+    f'{sys.argv[1]}: root must be {{http://openbox.org/3.4/rc}}openbox_config, got {root.tag}'
+EOF_PY
 
 for f in \
     /usr/bin/labwc /usr/bin/wayvnc /usr/bin/wayvncctl /usr/bin/Xwayland \
@@ -18,7 +46,15 @@ for f in \
     /usr/bin/geany /usr/bin/pishutdown /usr/bin/rpcc /usr/bin/pavucontrol \
     /usr/bin/lxpolkit /usr/bin/xsettingsd \
     /usr/bin/wlr-randr /usr/bin/kanshi /usr/bin/swaybg /usr/bin/wlrctl \
-    /usr/bin/grim /usr/bin/slurp /usr/bin/tuigreet /usr/bin/libinput \
+    /usr/bin/grim /usr/bin/slurp /usr/bin/gtkgreet /usr/bin/libinput \
+    /usr/local/bin/rdk-desktop-session \
+    /usr/local/bin/rdk-greeter-session \
+    /usr/local/lib/rdk-wayland-env.sh \
+    /etc/greetd/gtkgreet.css \
+    /etc/greetd/environments \
+    /etc/greetd/labwc/rc.xml \
+    /etc/greetd/labwc/environment \
+    /etc/greetd/labwc/autostart \
     /usr/lib/systemd/system/greetd.service \
     /usr/lib/systemd/system/wayvnc.service \
     /usr/lib/systemd/system/wayvnc-control.service \
@@ -89,7 +125,8 @@ dpkg_is_installed rdk-raindrop-no-lightdm \
 dpkg_is_installed raindrop \
     || die "raindrop (rpcc Screens plugin) is not installed"
 
-for p in raspi-config raspi-config-core raspi-utils-core libgpiolib0 rpd-common pcmanfm lightdm; do
+for p in raspi-config raspi-config-core raspi-utils-core libgpiolib0 rpd-common pcmanfm \
+         lightdm xserver-xorg xserver-xorg-core; do
     if dpkg_is_installed "$p"; then
         die "forbidden package '$p' is installed"
     fi

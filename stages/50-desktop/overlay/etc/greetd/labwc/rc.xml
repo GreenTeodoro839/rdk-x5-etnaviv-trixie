@@ -1,0 +1,56 @@
+<?xml version="1.0"?>
+
+<openbox_config xmlns="http://openbox.org/3.4/rc">
+
+  <core>
+    <decoration>server</decoration>
+    <gap>0</gap>
+    <autoEnableOutputs>yes</autoEnableOutputs>
+    <reuseOutputMode>no</reuseOutputMode>
+    <xwaylandPersistence>no</xwaylandPersistence>
+  </core>
+
+  <theme>
+    <name>PiXtrix</name>
+    <cornerRadius>0</cornerRadius>
+    <keepBorder>yes</keepBorder>
+    <dropShadows>no</dropShadows>
+    <font place="ActiveWindow">
+      <name>Nunito Sans</name>
+      <size>11</size>
+    </font>
+    <font place="InactiveWindow">
+      <name>Nunito Sans</name>
+      <size>11</size>
+    </font>
+    <font place="MenuItem">
+      <name>Nunito Sans</name>
+      <size>11</size>
+    </font>
+  </theme>
+
+  <focus>
+    <followMouse>yes</followMouse>
+    <raiseOnFocus>yes</raiseOnFocus>
+  </focus>
+
+  <desktops>
+    <names>
+      <name>Greeter</name>
+    </names>
+  </desktops>
+
+  <keyboard>
+    <default />
+  </keyboard>
+
+  <mouse>
+    <default />
+    <!-- Never pop an application root menu on the login screen. -->
+    <context name="Root">
+      <mousebind button="Left" action="Press" />
+      <mousebind button="Right" action="Press" />
+    </context>
+  </mouse>
+
+</openbox_config>
