@@ -1,0 +1,108 @@
+#!/bin/sh
+# rdk-grow-rootfs — online first-boot (and post-clone) root partition & ext4
+# auto-expansion for D-Robotics RDK X5 (MBR/GPT, zero reboot required).
+set -eu
+
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+export LC_ALL=C
+# Keep growpart's temporary sfdisk dump in RAM (/run tmpfs) so expansion still
+# succeeds even if the root filesystem is 100% full.
+export TMPDIR=/run
+
+log() {
+    printf 'rdk-grow-rootfs: %s\n' "$*"
+}
+
+ROOT_FSTYPE="$(findmnt -rn -o FSTYPE / 2>/dev/null | tr -d '[:space:]' || true)"
+if [ "$ROOT_FSTYPE" != "ext4" ]; then
+    log "root filesystem is '${ROOT_FSTYPE:-unknown}' (not ext4); skipping."
+    exit 0
+fi
+
+# Resolve the real block partition via MAJ:MIN (works even when /proc/mounts
+# reports /dev/root or before udev populates /dev/disk/by-*).
+MAJMIN="$(findmnt -rn -o MAJ:MIN / 2>/dev/null | tr -d '[:space:]' || true)"
+if [ -z "$MAJMIN" ] || [ ! -e "/sys/dev/block/$MAJMIN" ]; then
+    log "unable to resolve root block device (MAJ:MIN='$MAJMIN'); skipping."
+    exit 0
+fi
+
+SYS_PART="$(readlink -f "/sys/dev/block/$MAJMIN")"
+if [ ! -r "$SYS_PART/partition" ] || [ ! -r "$SYS_PART/start" ] || [ ! -r "$SYS_PART/size" ]; then
+    log "root device '$SYS_PART' is not a standard disk partition; skipping."
+    exit 0
+fi
+
+PART_NAME="$(basename "$SYS_PART")"
+PART_DEV="/dev/$PART_NAME"
+PART_NUM="$(cat "$SYS_PART/partition")"
+SYS_DISK="$(dirname "$SYS_PART")"
+DISK_NAME="$(basename "$SYS_DISK")"
+DISK_DEV="/dev/$DISK_NAME"
+
+if [ ! -b "$DISK_DEV" ] || [ ! -b "$PART_DEV" ] || [ ! -r "$SYS_DISK/size" ]; then
+    log "block device nodes missing ($DISK_DEV / $PART_DEV); skipping."
+    exit 0
+fi
+
+DISK_SECTORS="$(cat "$SYS_DISK/size")"
+PART_START="$(cat "$SYS_PART/start")"
+PART_SIZE="$(cat "$SYS_PART/size")"
+PART_END=$((PART_START + PART_SIZE))
+
+# Safety guard: only grow the partition if no other partition starts at or after
+# its end (preserves any user-created trailing data/swap partition).
+HAS_TRAILING_PART=0
+for sibling_start_file in "$SYS_DISK"/"${DISK_NAME}"*/start; do
+    [ -r "$sibling_start_file" ] || continue
+    [ "$(dirname "$sibling_start_file")" = "$SYS_PART" ] && continue
+    SIB_START="$(cat "$sibling_start_file")"
+    if [ "$SIB_START" -ge "$PART_END" ]; then
+        HAS_TRAILING_PART=1
+        break
+    fi
+done
+
+# 1. Grow the partition table entry online if > 1 MiB (2048 x 512B sectors)
+#    of unallocated space remains at the end of the disk.
+GAP_SECTORS=$((DISK_SECTORS - PART_END))
+if [ "$HAS_TRAILING_PART" -eq 0 ] && [ "$GAP_SECTORS" -gt 2048 ]; then
+    if command -v growpart >/dev/null 2>&1; then
+        log "expanding partition ${DISK_DEV} part ${PART_NUM} (${GAP_SECTORS} free sectors) ..."
+        rc=0
+        growpart "$DISK_DEV" "$PART_NUM" || rc=$?
+        case "$rc" in
+            0)
+                log "partition ${PART_DEV} grown successfully."
+                PART_SIZE="$(cat "$SYS_PART/size")"
+                ;;
+            1)
+                log "growpart reported NOCHANGE for ${PART_DEV}."
+                ;;
+            *)
+                log "WARNING: growpart exited with status $rc; continuing boot."
+                exit 0
+                ;;
+        esac
+    else
+        log "WARNING: growpart not found; skipping partition expansion."
+    fi
+fi
+
+# 2. Grow the mounted ext4 filesystem online if > 4 MiB smaller than partition.
+if command -v dumpe2fs >/dev/null 2>&1 && command -v resize2fs >/dev/null 2>&1; then
+    DUMP_OUT="$(dumpe2fs -h "$PART_DEV" 2>/dev/null || true)"
+    BLOCK_COUNT="$(printf '%s\n' "$DUMP_OUT" | awk -F: '/^Block count:/ { gsub(/[ \t]+/, "", $2); print $2; exit }')"
+    BLOCK_SIZE="$(printf '%s\n' "$DUMP_OUT" | awk -F: '/^Block size:/ { gsub(/[ \t]+/, "", $2); print $2; exit }')"
+    if [ -n "$BLOCK_COUNT" ] && [ -n "$BLOCK_SIZE" ]; then
+        PART_BYTES=$((PART_SIZE * 512))
+        FS_BYTES=$((BLOCK_COUNT * BLOCK_SIZE))
+        if [ $((PART_BYTES - FS_BYTES)) -ge 4194304 ]; then
+            log "resizing ext4 filesystem on ${PART_DEV} ($((FS_BYTES / 1048576)) MiB -> $((PART_BYTES / 1048576)) MiB) ..."
+            resize2fs "$PART_DEV"
+            log "ext4 online resize complete."
+        fi
+    fi
+fi
+
+exit 0

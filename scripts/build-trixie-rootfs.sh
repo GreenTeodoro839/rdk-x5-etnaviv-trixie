@@ -188,6 +188,7 @@ BASE_PKGS=(
     ca-certificates curl vim-tiny less htop iproute2 iputils-ping
     network-manager wpasupplicant rfkill wireless-regdb ethtool i2c-tools usbutils pciutils
     seatd libseat1 polkitd systemd-timesyncd libpam-systemd python3
+    e2fsprogs fdisk cloud-guest-utils
 )
 log "Installing base packages ..."
 apt_install "${BASE_PKGS[@]}"
@@ -617,6 +618,15 @@ if [ -f "$REPO_ROOT/systemd/rdk-wifi-antenna.service" ] && [ -f "$REPO_ROOT/syst
     install -o root -g root -m 0755 "$REPO_ROOT/systemd/switch_antenna" "$ROOTFS/usr/local/bin/switch_antenna"
     install -o root -g root -m 0644 "$REPO_ROOT/systemd/rdk-wifi-antenna.service" "$ROOTFS/etc/systemd/system/rdk-wifi-antenna.service"
     in_chroot systemctl enable rdk-wifi-antenna.service || true
+fi
+
+if [ -f "$REPO_ROOT/systemd/rdk-grow-rootfs.service" ] && [ -f "$REPO_ROOT/systemd/rdk-grow-rootfs" ]; then
+    log "Installing online first-boot rootfs auto-expansion service ..."
+    install -D -o root -g root -m 0755 "$REPO_ROOT/systemd/rdk-grow-rootfs" \
+        "$ROOTFS/usr/local/sbin/rdk-grow-rootfs"
+    install -D -o root -g root -m 0644 "$REPO_ROOT/systemd/rdk-grow-rootfs.service" \
+        "$ROOTFS/etc/systemd/system/rdk-grow-rootfs.service"
+    in_chroot systemctl enable rdk-grow-rootfs.service
 fi
 
 log "Configuring /etc/environment (ETNA_MESA_DEBUG=no_ts) ..."

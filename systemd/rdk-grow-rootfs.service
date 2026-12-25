@@ -1,0 +1,17 @@
+[Unit]
+Description=Expand root partition and filesystem to fill storage device
+DefaultDependencies=no
+After=systemd-remount-fs.service local-fs-pre.target
+Before=local-fs.target systemd-growfs-root.service shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/rdk-grow-rootfs
+RemainAfterExit=yes
+TimeoutSec=infinity
+StandardOutput=journal+console
+StandardError=journal+console
+
+[Install]
+WantedBy=local-fs.target

@@ -56,7 +56,7 @@
 │   ├── bands.html               # 四色带扫描验证页
 │   └── webgl-bench.html         # 10 万粒子 WebGL 压测页
 ├── boot/boot.cmd                # RDK X5 U-Boot 启动脚本（用于生成 boot.scr）
-├── systemd/                     # RDK X5 板载 Wi-Fi 天线切换服务与脚本
+├── systemd/                     # RDK X5 板载 Wi-Fi 天线切换 + 首启根分区在线自动扩容服务与脚本
 ├── docs/
 │   ├── ETNAVIV-X5.md                  # 开源 GPU / 显示栈排查、修复与验收总文档
 │   ├── fable-forensic-report.md       # GC8000L TS/MMUv2 devcoredump 取证分析
@@ -105,7 +105,8 @@ make deploy-tools  BOARD=sunrise@192.168.0.x
 >   rootfs 大小 + 1 GiB 预留自动计算镜像尺寸，桌面 rootfs 变大无需任何调整；
 > - `BOARD_REF/firmware` 用于从官方系统复制板载 Wi-Fi/BT 闭源固件（本仓库不直接分发厂商闭源二进制固件）；
 > - `build-trixie-rootfs.sh` 已将 `wlr-randr` 加入基础图形包，新构 rootfs 原生自带 `/usr/bin/wlr-randr`；
-> - 系统默认在 `/etc/environment` 写入 `ETNA_MESA_DEBUG=no_ts` 以规避 Mesa GC8000L rev `0x6214` 同进程 TS 页表/花屏问题，排查时可通过 `ETNA_MESA_DEBUG=""` 临时覆盖。
+> - 系统默认在 `/etc/environment` 写入 `ETNA_MESA_DEBUG=no_ts` 以规避 Mesa GC8000L rev `0x6214` 同进程 TS 页表/花屏问题，排查时可通过 `ETNA_MESA_DEBUG=""` 临时覆盖；
+> - 无论 `DESKTOP=1` 还是 `DESKTOP=0`，系统均内置 `rdk-grow-rootfs.service`（`growpart` + `resize2fs`，挂载于 `local-fs.target` 之前）：刷入更大容量 SD 卡（或迁移至更大卡）后**首次开机自动在线把根分区与 ext4 扩容至整卡容量，无需二次重启**；若磁盘尾部已手动建有其他分区则自动跳过，已扩容后每次开机仅做毫秒级 sysfs 检查无额外写入。
 
 ## 板上启动与验收
 

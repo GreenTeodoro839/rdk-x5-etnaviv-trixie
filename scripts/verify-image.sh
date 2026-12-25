@@ -102,6 +102,20 @@ if [ -e "$MNT/var/lib/dbus/machine-id" ] || [ -L "$MNT/var/lib/dbus/machine-id" 
 fi
 echo "  OK: /etc/machine-id is empty (0 bytes) and /var/lib/dbus/machine-id symlinks to it"
 
+log "Verifying online first-boot rootfs auto-expansion service (rdk-grow-rootfs) ..."
+for bin in /usr/bin/growpart /usr/sbin/sfdisk /usr/sbin/resize2fs /usr/sbin/dumpe2fs; do
+    [ -x "$MNT$bin" ] || die "rootfs resize dependency missing: $bin"
+done
+cmp -s "$MNT/usr/local/sbin/rdk-grow-rootfs" "$REPO_ROOT/systemd/rdk-grow-rootfs" \
+    || die "/usr/local/sbin/rdk-grow-rootfs mismatch (image vs repository)"
+[ -x "$MNT/usr/local/sbin/rdk-grow-rootfs" ] \
+    || die "/usr/local/sbin/rdk-grow-rootfs is not executable"
+cmp -s "$MNT/etc/systemd/system/rdk-grow-rootfs.service" "$REPO_ROOT/systemd/rdk-grow-rootfs.service" \
+    || die "/etc/systemd/system/rdk-grow-rootfs.service mismatch (image vs repository)"
+[ -L "$MNT/etc/systemd/system/local-fs.target.wants/rdk-grow-rootfs.service" ] \
+    || die "rdk-grow-rootfs.service is not enabled in local-fs.target.wants"
+echo "  OK: growpart/sfdisk/resize2fs + rdk-grow-rootfs.service enabled on local-fs.target"
+
 if [ -f "$MNT/etc/rdk-x5-build-manifest.txt" ]; then
     log "Image embedded build manifest (/etc/rdk-x5-build-manifest.txt):"
     sed 's/^/  /' "$MNT/etc/rdk-x5-build-manifest.txt"
