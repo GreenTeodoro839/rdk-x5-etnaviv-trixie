@@ -27,22 +27,22 @@
     </item>
   </menu>
 
-  <!-- Desktop right-click menu. -->
+  <!-- Desktop / fallback right-click menu. -->
   <menu id="root-menu">
     <separator label="RDK X5" />
 
     <item label="Terminal">
-      <action name="Execute" command="xfce4-terminal" />
+      <action name="Execute" command="lxterminal" />
     </item>
     <!-- Chromium picks up its Wayland/GLES flags from /etc/chromium.d/rdk-wayland. -->
     <item label="Chromium (WebGL)">
       <action name="Execute" command="chromium" />
     </item>
     <item label="File Manager">
-      <action name="Execute" command="thunar" />
+      <action name="Execute" command="pcmanfm" />
     </item>
     <item label="Text Editor">
-      <action name="Execute" command="mousepad" />
+      <action name="Execute" command="geany" />
     </item>
 
     <separator />
@@ -50,8 +50,12 @@
     <item label="Volume Control">
       <action name="Execute" command="pavucontrol" />
     </item>
+    <!-- pipanel is an rpcc plugin; 'rpcc desktop' opens its Desktop appearance tab. -->
+    <item label="Appearance">
+      <action name="Execute" command="rpcc desktop" />
+    </item>
     <item label="VNC Status">
-      <action name="Execute" command="xfce4-terminal -H -x rdk-vnc status" />
+      <action name="Execute" command="lxterminal -e sh -c 'rdk-vnc status; read -r _'" />
     </item>
 
     <separator />
@@ -59,14 +63,8 @@
     <item label="Reconfigure">
       <action name="Reconfigure" />
     </item>
-    <item label="Exit Desktop">
-      <action name="Exit" />
-    </item>
-    <item label="Reboot">
-      <action name="Execute" command="systemctl reboot" />
-    </item>
-    <item label="Power Off">
-      <action name="Execute" command="systemctl poweroff" />
+    <item label="Shutdown / Logout">
+      <action name="Execute" command="pishutdown" />
     </item>
   </menu>
 

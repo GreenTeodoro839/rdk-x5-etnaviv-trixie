@@ -1,0 +1,6 @@
+# libwlroots-0.20 requires libwayland-client0 >= 1.24 and libwayland-server0
+# >= 1.24.0; Debian Trixie main ships 1.23.1 while trixie-backports has 1.26.x.
+# Pin these from pure Debian trixie-backports (not RPi's rpt build).
+Package: libwayland-client0 libwayland-server0 libwayland-cursor0 libwayland-egl1
+Pin: release n=trixie-backports
+Pin-Priority: 990

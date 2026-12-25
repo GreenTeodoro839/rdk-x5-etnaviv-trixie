@@ -228,7 +228,10 @@ cmd_supervise() {
             break
         fi
         SECONDS=0
-        nohup wayvnc --render-cursor -C "$CONFIG_FILE" >>"$LOG_FILE" 2>&1 &
+        # --gpu uses DMA-BUF capture via /dev/dri/renderD* instead of SHM
+        # glReadPixels on the labwc compositor thread (30 FPS locked & ~3.7x
+        # lower labwc CPU on RDK X5 etnaviv + wlroots 0.20).
+        nohup wayvnc --gpu --render-cursor -C "$CONFIG_FILE" >>"$LOG_FILE" 2>&1 &
         wpid=$!
         printf '%s\n' "$wpid" >"$PID_FILE"
         wait "$wpid"

@@ -11,6 +11,10 @@
 # VNC clients resize it to their own resolution.
 LABWC_FALLBACK_OUTPUT=NOOP-fallback
 
-# Adwaita ships both icon and cursor themes on this image.
-XCURSOR_THEME=Adwaita
+# PiXtrix ships icon + cursor themes (pixtrix-theme / pixtrix-icons).
+XCURSOR_THEME=PiXtrix
 XCURSOR_SIZE=24
+
+# wfplug-menu / menu-cache resolve applications.menu with this prefix to
+# /etc/xdg/menus/lxde-applications.menu (shipped by lxmenu-data).
+XDG_MENU_PREFIX=lxde-

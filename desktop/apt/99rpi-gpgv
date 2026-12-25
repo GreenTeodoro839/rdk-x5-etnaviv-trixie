@@ -1,0 +1,5 @@
+// Debian Trixie apt prefers sqv (Sequoia OpenPGP) for InRelease verification.
+// Sequoia's 2026-02-01 policy rejects SHA-1 self-binding certifications, which
+// the otherwise valid Raspberry Pi Archive Signing Key still carries; GnuPG's
+// gpgv verifies the archive's InRelease signatures cleanly.
+APT::Key::GPGVCommand "/usr/bin/gpgv";

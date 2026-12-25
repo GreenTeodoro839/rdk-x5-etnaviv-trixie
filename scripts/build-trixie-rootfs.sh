@@ -8,8 +8,9 @@
 # Re-running is safe: debootstrap is skipped when an existing trixie rootfs is present,
 # package installation is idempotent, and all configuration files are rewritten atomically.
 #
-# DESKTOP=1 (default) additionally installs the labwc + Xfce 4.20 + wayvnc +
-# greetd desktop stack from the repo's desktop/ directory (separate ROOTFS
+# DESKTOP=1 (default) additionally installs the labwc 0.20.2 + Raspberry Pi
+# Wayland shell (wf-panel-pi / pcmanfm-pi / PiXtrix) + wayvnc + greetd desktop
+# stack from the repo's desktop/ directory (separate ROOTFS
 # recommended: the Makefile defaults to /mnt/rdk-build/rootfs-trixie-desktop
 # when DESKTOP=1). DESKTOP=0 keeps the rootfs minimal.
 set -euo pipefail
@@ -27,6 +28,7 @@ WAVE5_FW="${WAVE5_FW:-/mnt/rdk-build/out/wave521cl_x5_codec_fw.bin}"
 WAYLAND_TOOLS="${WAYLAND_TOOLS:-$REPO_ROOT/tools/rdk-wayland}"
 BENCH_SRC="${BENCH_SRC:-$REPO_ROOT/legacy-x11-galcore/rdk-chromium-egl}"
 DESKTOP="${DESKTOP:-1}"
+DESKTOP_SRC="$REPO_ROOT/desktop"
 DEBOOTSTRAP="/usr/sbin/debootstrap"
 
 if [ "$(id -u)" -ne 0 ]; then
@@ -159,6 +161,21 @@ Package: libegl-mesa0 libgl1-mesa-dri libgbm1 libglx-mesa0 mesa-libgallium
 Pin: release n=trixie-backports
 Pin-Priority: 1001
 EOF
+
+# Always start section 2..5 against pure Debian Trixie sources first so
+# BASE_PKGS, Mesa backports and GRAPHICS_PKGS never depend on archive.raspberrypi.com,
+# and so /usr/bin/gpgv is guaranteed to be installed BEFORE 99rpi-gpgv /
+# raspi.sources are enabled in section 7c (Debian Trixie apt 3.0.4 uses sqv by
+# default and does not ship /usr/bin/gpgv in a fresh minbase rootfs).
+# For DESKTOP=0 (or if gpgv is absent on a reused rootfs), clear any leftover
+# RPi apt config/keyring before the initial apt-get update.
+if [ "$DESKTOP" != 1 ] || [ ! -x "$ROOTFS/usr/bin/gpgv" ]; then
+    rm -f "$ROOTFS/etc/apt/sources.list.d/raspi.sources" \
+        "$ROOTFS/etc/apt/preferences.d/20-raspberrypi" \
+        "$ROOTFS/etc/apt/preferences.d/11-wayland-backports" \
+        "$ROOTFS/etc/apt/apt.conf.d/99rpi-gpgv" \
+        "$ROOTFS/usr/share/keyrings/raspberrypi-archive-keyring.gpg"
+fi
 
 log "apt-get update ..."
 in_chroot apt-get update
@@ -612,45 +629,130 @@ chown root:root "$ROOTFS/etc/environment"
 chmod 0644 "$ROOTFS/etc/environment"
 
 # ---------------------------------------------------------------------------
-# 7c. Optional desktop stack (DESKTOP=1): labwc + Xfce 4.20 + wayvnc + greetd
+# 7c. Optional desktop stack (DESKTOP=1): labwc 0.20.2 + Raspberry Pi Wayland
+#     shell (wf-panel-pi / pcmanfm-pi / PiXtrix) + wayvnc + greetd
 #
-# All packages are verified Debian 13 (trixie) arm64 main; none pulls in an
-# Xorg server (X11 needs are served by labwc's Xwayland dependency).
+# Debian Trixie packages provide wayvnc (0.9.1-1, NOT RPi's 0.10.2 which pulls
+# raspi-config), chromium, Mesa and everything outside the strict pin allowlist
+# in /etc/apt/preferences.d/20-raspberrypi. No Xorg server is installed
+# (X11 needs are served by Xwayland). Zero Xfce components remain.
 # ---------------------------------------------------------------------------
 if [ "$DESKTOP" = 1 ]; then
-    log "DESKTOP=1: installing labwc + Xfce 4.20 + wayvnc + greetd stack ..."
+    log "DESKTOP=1: configuring allowlisted Raspberry Pi APT repository ..."
+    # Install gpgv from Debian Trixie FIRST so /usr/bin/gpgv exists before
+    # 99rpi-gpgv points APT::Key::GPGVCommand at it (apt 3.0.4 uses sqv by
+    # default and does not preinstall gpgv in debootstrap minbase).
+    if [ ! -x "$ROOTFS/usr/bin/gpgv" ]; then
+        log "Installing gpgv before enabling archive.raspberrypi.com ..."
+        apt_install gpgv
+    fi
+    install -D -o root -g root -m 0644 "$DESKTOP_SRC/apt/raspberrypi-archive-keyring.gpg" \
+        "$ROOTFS/usr/share/keyrings/raspberrypi-archive-keyring.gpg"
+    install -D -o root -g root -m 0644 "$DESKTOP_SRC/apt/raspi.sources" \
+        "$ROOTFS/etc/apt/sources.list.d/raspi.sources"
+    install -D -o root -g root -m 0644 "$DESKTOP_SRC/apt/20-raspberrypi" \
+        "$ROOTFS/etc/apt/preferences.d/20-raspberrypi"
+    install -D -o root -g root -m 0644 "$DESKTOP_SRC/apt/11-wayland-backports" \
+        "$ROOTFS/etc/apt/preferences.d/11-wayland-backports"
+    install -D -o root -g root -m 0644 "$DESKTOP_SRC/apt/99rpi-gpgv" \
+        "$ROOTFS/etc/apt/apt.conf.d/99rpi-gpgv"
+
+    log "DESKTOP=1: updating apt indices (Debian + allowlisted RPi archive) ..."
+    in_chroot apt-get update
+
+    # Purge any legacy Xfce packages installed in a pre-existing desktop rootfs
+    # before installing the new stack (dpkg-query filter avoids naming packages
+    # that were never installed; purge/autoremove clean lib* orphans too).
+    log "Purging legacy Xfce packages and removing Xfce configuration ..."
+    mapfile -t XFCE_INSTALLED < <(in_chroot dpkg-query -W -f='${Package}\n' 2>/dev/null \
+        | grep -E '^(xfce4|libxfce4|libxfconf|xfconf|libgarcon|libthunarx|thunar|mousepad|libmousepad|libexo-|exo-utils|tumbler|libtumbler|gtk2-engines-xfce|network-manager-applet|nm-connection-editor)' || true)
+    if [ "${#XFCE_INSTALLED[@]}" -gt 0 ]; then
+        log "  purging: ${XFCE_INSTALLED[*]}"
+        in_chroot apt-get purge -y "${XFCE_INSTALLED[@]}"
+    fi
+    in_chroot apt-get autoremove --purge -y
+    rm -rf "$ROOTFS/etc/xdg/xfce4" "$ROOTFS/home/sunrise/.config/xfce4"
+
+    # Never let an apt/dpkg hold block labwc/libdrm/libxkbcommon upgrades.
+    in_chroot apt-mark unhold labwc libwlroots-0.20 libdrm2 libdrm-common libxkbcommon0 \
+        >/dev/null 2>&1 || true
+
     DESKTOP_PKGS=(
-        # Wayland compositor / VNC / login manager
-        labwc wayvnc greetd tuigreet
-        # Output & session helpers (wlr-randr is also in the base graphics set)
+        # Compositor + wlroots 0.20 stack (pinned 990 from archive.raspberrypi.com).
+        # libdrm* and libxkbcommon* are explicitly included so versions align
+        # with libwlroots-0.20's libdrm2 >= 2.4.129 / libxkbcommon0 >= 1.8.0 deps.
+        labwc libwlroots-0.20
+        libdrm2 libdrm-common libdrm-etnaviv1 libdrm-amdgpu1 libdrm-tegra0
+        libdrm-freedreno1 libdrm-intel1 libdrm-nouveau2 libdrm-radeon1 libdrm-tests
+        libxkbcommon0 libxkbcommon-x11-0 libliftoff0
+        # Raspberry Pi desktop shell + panel plugins (RPi archive, pin 990).
+        wf-panel-pi
+        wfplug-menu wfplug-netman wfplug-volumepulse wfplug-bluetooth
+        wfplug-clock wfplug-ejecter wfplug-cpu wfplug-wlist
+        pplug-netman-schema pplug-ejecter-data lp-connection-editor
+        libnma0 libnma-common
+        # pcmanfm-pi ships /usr/bin/pcmanfm and pcmanfm.desktop and
+        # Breaks/Replaces Debian's pcmanfm package — do NOT also request pcmanfm.
+        pcmanfm-pi libfm4t64 libfm-gtk3-4t64 libfm-modules libfm-extra4t64
+        libfm-data libfm-gtk-data libgtk-layer-shell0 lxmenu-data
+        lxterminal pishutdown pipanel rpcc sudopwd
+        pixtrix-theme pixtrix-icons gtk2-engines-pixflat fonts-nunito-sans
+        rpd-wallpaper-trixie xsettingsd
+        # Wayland compositor support / VNC / greeter (all pure Debian Trixie).
+        wayvnc greetd tuigreet
         wlr-randr kanshi swaybg wlrctl grim slurp wl-clipboard
-        # XWayland (GLX via the Mesa 26.3.3 overlay's libGLX_mesa.so.0)
-        xwayland
-        # VNC key/cert generation (wayvnc needs PKCS#1 RSA + self-signed TLS)
-        openssl
-        # Per-user D-Bus session (systemd user instance bus at $XDG_RUNTIME_DIR/bus)
-        dbus-user-session
-        # Xfce 4.20 core GTK3 components (Wayland-native panel via layer-shell)
-        xfce4-panel xfce4-whiskermenu-plugin xfce4-pulseaudio-plugin
-        xfce4-terminal thunar mousepad
-        # System tray network status + lightweight GTK polkit agent
-        # (policykit-1-gnome was removed from trixie; lxpolkit replaces it)
-        network-manager-applet lxpolkit
-        # Icons / cursors (Adwaita) and portals
-        adwaita-icon-theme hicolor-icon-theme
-        # gdk-pixbuf SVG loader: many Xfce/GTK icons are SVG and
-        # --no-install-recommends would otherwise omit it (panel/menu icons
-        # break with "Unrecognized image file format")
-        librsvg2-common
+        xwayland openssl dbus-user-session gpgv libglib2.0-bin
+        # GTK polkit agent, themes/icons fallbacks and portals.
+        lxpolkit adwaita-icon-theme hicolor-icon-theme librsvg2-common
         xdg-desktop-portal-wlr xdg-desktop-portal-gtk xdg-utils
-        # Audio (user services are enabled globally by the packages)
+        # Audio (user services are enabled globally by the packages).
         pipewire pipewire-pulse wireplumber pavucontrol
+        # GTK3 editor (no Xfce deps), file-manager/VFS/menu/mime helpers.
+        geany libmenu-cache-bin desktop-file-utils shared-mime-info
+        gvfs gvfs-backends gvfs-fuse
     )
     apt_install "${DESKTOP_PKGS[@]}"
+    # Drop orphaned libraries (note: libwlroots-0.18 stays if cage still depends on it).
+    in_chroot apt-get autoremove --purge -y
 
-    log "Installing desktop configuration from $REPO_ROOT/desktop ..."
-    DESKTOP_SRC="$REPO_ROOT/desktop"
+    # RDK X5 native rpcc About plugin (upstream librpcc_about.so reads Pi-only files).
+    CROSS_CC="${CROSS_CC:-aarch64-linux-gnu-gcc}"
+    command -v "$CROSS_CC" >/dev/null 2>&1 \
+        || die "CROSS_CC '$CROSS_CC' not found on host (needed to build rpcc About plugin)"
+    RPPC_LIBDIR="$ROOTFS/usr/lib/aarch64-linux-gnu"
+    for lib in libgtk-3.so.0 libgobject-2.0.so.0 libglib-2.0.so.0; do
+        [ -e "$RPPC_LIBDIR/$lib" ] || die "missing $RPPC_LIBDIR/$lib"
+    done
+    log "Building RDK X5 rpcc About plugin with $CROSS_CC ..."
+    RPCC_ABOUT_SO="$(mktemp /tmp/rdk-librpcc_about.XXXXXX.so)"
+    "$CROSS_CC" -shared -fPIC -O2 -Wall -Wextra -Werror \
+        -Wl,--no-as-needed -Wl,--allow-shlib-undefined \
+        -o "$RPCC_ABOUT_SO" "$DESKTOP_SRC/rpcc-about/rdk-rpcc-about.c" \
+        "$RPPC_LIBDIR/libgtk-3.so.0" \
+        "$RPPC_LIBDIR/libgobject-2.0.so.0" \
+        "$RPPC_LIBDIR/libglib-2.0.so.0"
+    if readelf -d "$RPCC_ABOUT_SO" | grep -Fq "$ROOTFS"; then
+        rm -f "$RPCC_ABOUT_SO"
+        die "built librpcc_about.so embeds a build-root path in its dynamic section"
+    fi
+    RPCC_PLUGIN_PATH="/usr/lib/aarch64-linux-gnu/rpcc/librpcc_about.so"
+    RPCC_DIVERT_DIR="/usr/lib/aarch64-linux-gnu/rpcc-diverted"
+    RPCC_DIVERT_PATH="${RPCC_DIVERT_DIR}/librpcc_about.so.rpi"
+    # Divert OUTSIDE /usr/lib/aarch64-linux-gnu/rpcc/ because rpcc dlopens every
+    # file in its plugin directory (a sibling .rpi file creates a duplicate About tab).
+    install -d -o root -g root -m 0755 "$ROOTFS$RPCC_DIVERT_DIR"
+    if [ "$(in_chroot dpkg-divert --truename "$RPCC_PLUGIN_PATH")" = "${RPCC_PLUGIN_PATH}.rpi" ]; then
+        rm -f "$ROOTFS$RPCC_PLUGIN_PATH"
+        in_chroot dpkg-divert --package rdk-x5-desktop --remove --rename "$RPCC_PLUGIN_PATH"
+    fi
+    if [ -z "$(in_chroot dpkg-divert --list "$RPCC_PLUGIN_PATH")" ]; then
+        in_chroot dpkg-divert --package rdk-x5-desktop --add --rename \
+            --divert "$RPCC_DIVERT_PATH" "$RPCC_PLUGIN_PATH"
+    fi
+    install -o root -g root -m 0644 "$RPCC_ABOUT_SO" "$ROOTFS$RPCC_PLUGIN_PATH"
+    rm -f "$RPCC_ABOUT_SO"
 
+    log "Installing desktop configuration from $DESKTOP_SRC ..."
     # --- system-wide files (root:root, always refreshed from the repo) ------
     install -d -o root -g root -m 0755 "$ROOTFS/etc/default" \
         "$ROOTFS/etc/chromium.d" "$ROOTFS/etc/xdg"
@@ -666,8 +768,6 @@ if [ "$DESKTOP" = 1 ]; then
         "$ROOTFS/etc/greetd/config.toml"
     install -o root -g root -m 0644 "$DESKTOP_SRC/chromium/rdk-wayland" \
         "$ROOTFS/etc/chromium.d/rdk-wayland"
-    install -D -o root -g root -m 0644 "$DESKTOP_SRC/xfce4/xfce4-panel.xml" \
-        "$ROOTFS/etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml"
     # polkit rule: let netdev/sudo members run NetworkManager actions (Wi-Fi
     # scans, ...) without the lxpolkit "System policy prevents Wi-Fi scans"
     # password dialog popping up at boot.
@@ -684,12 +784,47 @@ if [ "$DESKTOP" = 1 ]; then
     # autostart is executed by labwc via `sh`; keep it executable for clarity
     chmod 0755 "$ROOTFS/etc/xdg/labwc/autostart"
 
-    # --- per-user seeds (non-destructive: never clobber existing config) ----
+    # Raspberry Pi shell / desktop / theme system-wide defaults
+    install -D -o root -g root -m 0644 "$DESKTOP_SRC/wf-panel-pi/wf-panel-pi.ini" \
+        "$ROOTFS/etc/xdg/wf-panel-pi/wf-panel-pi.ini"
+    install -D -o root -g root -m 0644 "$DESKTOP_SRC/pcmanfm/pcmanfm.conf" \
+        "$ROOTFS/etc/xdg/pcmanfm/default/pcmanfm.conf"
+    install -D -o root -g root -m 0644 "$DESKTOP_SRC/pcmanfm/desktop-items-0.conf" \
+        "$ROOTFS/etc/xdg/pcmanfm/default/desktop-items-0.conf"
+    install -D -o root -g root -m 0644 "$DESKTOP_SRC/gtk/gtk-3.0-settings.ini" \
+        "$ROOTFS/etc/gtk-3.0/settings.ini"
+    install -D -o root -g root -m 0644 "$DESKTOP_SRC/xsettingsd/xsettingsd.conf" \
+        "$ROOTFS/etc/xsettingsd/xsettingsd.conf"
+    install -D -o root -g root -m 0644 \
+        "$DESKTOP_SRC/glib-schemas/10_rdk-desktop.gschema.override" \
+        "$ROOTFS/usr/share/glib-2.0/schemas/10_rdk-desktop.gschema.override"
+    log "Compiling GSettings schemas with the RDK desktop override ..."
+    [ -x "$ROOTFS/usr/bin/glib-compile-schemas" ] \
+        || die "glib-compile-schemas missing (libglib2.0-bin not installed?)"
+    in_chroot /usr/bin/glib-compile-schemas /usr/share/glib-2.0/schemas
+
+    # --- per-user seeds (non-destructive after legacy Xfce migration) --------
     XDG_HOME="$ROOTFS/home/sunrise/.config"
+
+    # One-time migration from the legacy Xfce seeds: only when the per-user
+    # config still looks like the old Xfce seed do we remove the stale files
+    # so seed_user_file writes fresh RPi desktop templates. Re-running once the
+    # RPi desktop is in place never overwrites user customizations.
+    if grep -q 'xfce4-panel' "$XDG_HOME/labwc/autostart" 2>/dev/null \
+            || grep -q 'gtk-theme-name=Adwaita' "$XDG_HOME/gtk-3.0/settings.ini" 2>/dev/null; then
+        log "Migrating legacy Xfce per-user config seeds to Raspberry Pi desktop ..."
+        rm -f "$XDG_HOME/labwc/rc.xml" "$XDG_HOME/labwc/menu.xml" \
+            "$XDG_HOME/labwc/environment" "$XDG_HOME/labwc/autostart" \
+            "$XDG_HOME/gtk-3.0/settings.ini"
+    fi
+
     install -d -o "$SUNRISE_UID" -g "$SUNRISE_GID" -m 0755 \
+        "$ROOTFS/home/sunrise/Desktop" \
         "$XDG_HOME/labwc" \
-        "$XDG_HOME/xfce4/xfconf/xfce-perchannel-xml" \
-        "$XDG_HOME/gtk-3.0"
+        "$XDG_HOME/wf-panel-pi" \
+        "$XDG_HOME/pcmanfm/default" \
+        "$XDG_HOME/gtk-3.0" \
+        "$XDG_HOME/xsettingsd"
     seed_user_file() {
         local src="$1" rel="$2" mode="${3:-0644}"
         local dst="$ROOTFS/home/sunrise/$rel"
@@ -702,20 +837,35 @@ if [ "$DESKTOP" = 1 ]; then
         fi
     }
     seed_user_file "$DESKTOP_SRC/labwc/rc.xml"       ".config/labwc/rc.xml"
+    # Migrate legacy <labwc_config> root to <openbox_config> so rpcc pipanel's
+    # XPath /o:openbox_config/o:theme works, preserving user keybind edits.
+    if [ -f "$XDG_HOME/labwc/rc.xml" ] \
+            && grep -q '<labwc_config>' "$XDG_HOME/labwc/rc.xml"; then
+        sed -i \
+            -e 's|<labwc_config>|<openbox_config xmlns="http://openbox.org/3.4/rc">|' \
+            -e 's|</labwc_config>|</openbox_config>|' \
+            "$XDG_HOME/labwc/rc.xml"
+        log "  migrated ~/.config/labwc/rc.xml root tag to openbox_config"
+    fi
     seed_user_file "$DESKTOP_SRC/labwc/menu.xml"     ".config/labwc/menu.xml"
     seed_user_file "$DESKTOP_SRC/labwc/environment"  ".config/labwc/environment"
     seed_user_file "$DESKTOP_SRC/labwc/autostart"    ".config/labwc/autostart" 0755
-    seed_user_file "$DESKTOP_SRC/xfce4/xfce4-panel.xml" \
-        ".config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml"
-    seed_user_file "$DESKTOP_SRC/xfce4/gtk-3.0-settings.ini" \
+    seed_user_file "$DESKTOP_SRC/wf-panel-pi/wf-panel-pi.ini" \
+        ".config/wf-panel-pi/wf-panel-pi.ini"
+    seed_user_file "$DESKTOP_SRC/pcmanfm/pcmanfm.conf" \
+        ".config/pcmanfm/default/pcmanfm.conf"
+    seed_user_file "$DESKTOP_SRC/pcmanfm/desktop-items-0.conf" \
+        ".config/pcmanfm/default/desktop-items-0.conf"
+    seed_user_file "$DESKTOP_SRC/gtk/gtk-3.0-settings.ini" \
         ".config/gtk-3.0/settings.ini"
+    seed_user_file "$DESKTOP_SRC/xsettingsd/xsettingsd.conf" \
+        ".config/xsettingsd/xsettingsd.conf"
 
-    # `install -d`/`install -D` only chown the *leaf* directory they create,
-    # so intermediates created on the way (e.g. ~/.config/xfce4 and
-    # ~/.config/xfce4/xfconf) stay root:root. xfce4-panel's xfconfd then
-    # segfaults on first boot trying to write into root-owned dirs — fix the
-    # whole user config tree (and ~/.local when present) recursively.
+    # install -d/-D only chown the leaf directory they create; chown the whole
+    # per-user config tree (and ~/.local when present) recursively so no
+    # root-owned intermediate directory can ever break user daemons.
     chown -R "$SUNRISE_UID:$SUNRISE_GID" "$ROOTFS/home/sunrise/.config"
+    chown "$SUNRISE_UID:$SUNRISE_GID" "$ROOTFS/home/sunrise/Desktop"
     if [ -d "$ROOTFS/home/sunrise/.local" ]; then
         chown -R "$SUNRISE_UID:$SUNRISE_GID" "$ROOTFS/home/sunrise/.local"
     fi
@@ -736,8 +886,9 @@ if [ "$DESKTOP" = 1 ]; then
 
     log "Desktop binaries present in the rootfs:"
     for bin in labwc wayvnc wayvncctl greetd tuigreet Xwayland \
-               xfce4-panel xfce4-terminal thunar mousepad pavucontrol \
-               nm-applet lxpolkit wlr-randr kanshi swaybg wlrctl grim slurp; do
+               wf-panel-pi wfpanelctl pcmanfm lxterminal geany pishutdown rpcc \
+               pavucontrol lxpolkit xsettingsd wlr-randr kanshi swaybg wlrctl \
+               grim slurp; do
         if in_chroot bash -c "command -v $bin >/dev/null 2>&1"; then
             printf '  present: %-16s %s\n' "$bin" "$(in_chroot bash -c "command -v $bin")"
         else
@@ -745,7 +896,7 @@ if [ "$DESKTOP" = 1 ]; then
         fi
     done
 else
-    log "DESKTOP=0: skipping the labwc/Xfce/wayvnc/greetd desktop stack."
+    log "DESKTOP=0: skipping the Raspberry Pi desktop / wayvnc / greetd stack."
 fi
 
 # ---------------------------------------------------------------------------
@@ -768,10 +919,9 @@ done
 '
 if [ "$DESKTOP" = 1 ]; then
     in_chroot bash -c '
-for p in labwc wayvnc greetd tuigreet xwayland xfce4-panel \
-         xfce4-whiskermenu-plugin xfce4-pulseaudio-plugin thunar \
-         xfce4-terminal mousepad network-manager-applet lxpolkit \
-         pipewire wireplumber; do
+for p in labwc libwlroots-0.20 wayvnc greetd tuigreet xwayland \
+         wf-panel-pi pcmanfm-pi lxterminal geany pishutdown pipanel rpcc \
+         lxpolkit pipewire wireplumber; do
     v=$(dpkg-query -W -f="\${Version}" "$p" 2>/dev/null) && printf "  %-24s %s\n" "$p" "$v" || true
 done
     '

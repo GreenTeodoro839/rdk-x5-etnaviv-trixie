@@ -1,0 +1,20 @@
+# Strict allowlist for archive.raspberrypi.com (trixie arm64).
+#
+# Default-deny everything from RPi so we never pull RPi's wayvnc (0.10.2
+# depends on raspi-config), mesa*, chromium*, weston, cage, linux-*,
+# firmware-* or rpd-common packages over Debian Trixie's builds.
+# Allowed packages use 990 (below Mesa's 1001 trixie-backports pin).
+Package: *
+Pin: origin archive.raspberrypi.com
+Pin-Priority: -1
+
+# labwc 0.20.2 + libwlroots-0.20 stack and version-aligned libdrm/libxkbcommon.
+Package: labwc libwlroots-0.20 libdrm2 libdrm-common libdrm-etnaviv1 libdrm-amdgpu1 libdrm-tegra0 libdrm-freedreno1 libdrm-intel1 libdrm-nouveau2 libdrm-radeon1 libdrm-tests libxkbcommon0 libxkbcommon-x11-0 libliftoff0
+Pin: origin archive.raspberrypi.com
+Pin-Priority: 990
+
+# Raspberry Pi Wayland desktop shell + PiXtrix theme/icon stack.
+# rpcc hosts the pipanel plugin (pipanel ships librpcc_pipanel.so only).
+Package: wf-panel-pi wfplug-menu wfplug-netman wfplug-volumepulse wfplug-bluetooth wfplug-clock wfplug-ejecter wfplug-cpu wfplug-wlist pplug-netman-schema pplug-ejecter-data lp-connection-editor libnma0 libnma-common pcmanfm-pi libfm4t64 libfm-gtk3-4t64 libfm-modules libfm-extra4t64 libfm-data libfm-gtk-data libgtk-layer-shell0 lxmenu-data lxterminal pishutdown pipanel rpcc sudopwd pixtrix-theme pixtrix-icons gtk2-engines-pixflat fonts-nunito-sans rpd-wallpaper-trixie xsettingsd
+Pin: origin archive.raspberrypi.com
+Pin-Priority: 990

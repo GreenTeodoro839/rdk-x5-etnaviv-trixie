@@ -1,5 +1,5 @@
 #!/bin/sh
-# labwc autostart for the RDK X5 desktop.
+# labwc autostart for the RDK X5 desktop (RPi Wayland shell on labwc 0.20.2).
 #
 # Executed by labwc via `sh <this file>` once the compositor is up, with
 # WAYLAND_DISPLAY set and the session environment from
@@ -153,26 +153,109 @@ if command -v kanshi >/dev/null 2>&1; then
 fi
 
 # ---------------------------------------------------------------------------
-# 2. Wallpaper: solid dark background, no image asset needed.
+# 2. Desktop icons/wallpaper, settings daemon, panel, polkit agent
+#
+# pcmanfm --desktop draws the desktop icons + wallpaper (PiXtrix + sunrise.jpg)
+# and handles the standard GTK desktop right-click menu; wf-panel-pi provides
+# the top panel (smenu, launchers, window-list, tray, ejecter, bluetooth, netman,
+# volumepulse, clock). Both are supervised so they respawn on crash and
+# follow the lifetime of this labwc instance (HDMI hotplug rebuilds the
+# layer-shell surfaces cleanly on restart).
 # ---------------------------------------------------------------------------
-if command -v swaybg >/dev/null 2>&1; then
-    swaybg -o '*' -c '#222226' >/dev/null 2>&1 &
+mkdir -p "${HOME:-/home/sunrise}/Desktop" 2>/dev/null || true
+
+# Capture the compositor PID at top level so background subshells follow the
+# lifetime of this labwc instance and exit cleanly when labwc ends. Never fall
+# back to $PPID (a manual run from a terminal would otherwise tie supervisors
+# to the interactive shell).
+LABWC_PID="$(pgrep -u "$(id -u)" -x labwc 2>/dev/null | head -n 1 || true)"
+
+labwc_alive() {
+    [ -n "$LABWC_PID" ] || return 1
+    kill -0 "$LABWC_PID" 2>/dev/null || return 1
+    if [ -r "/proc/$LABWC_PID/stat" ]; then
+        _st="$(cat "/proc/$LABWC_PID/stat" 2>/dev/null || true)"
+        _st="${_st##*) }"
+        _st="${_st%% *}"
+        [ "$_st" != "Z" ] && [ "$_st" != "X" ] || return 1
+    fi
+    return 0
+}
+
+# supervise <tag> <command...>: run command in background and restart it with
+# bounded backoff (2s -> 4s -> 8s -> 15s, reset after >=15s uptime) while the
+# labwc process captured above is still alive. If no labwc PID was found, run
+# the client once without a respawn loop.
+supervise() {
+    _tag="$1"
+    shift
+    if [ -z "$LABWC_PID" ]; then
+        "$@" >/dev/null 2>&1 &
+        return 0
+    fi
+    (
+        _delay=2
+        while labwc_alive; do
+            _t0="$(date +%s 2>/dev/null || echo 0)"
+            "$@" >/dev/null 2>&1
+            labwc_alive || break
+            _t1="$(date +%s 2>/dev/null || echo 0)"
+            if [ "$_t1" -ge "$_t0" ] && [ $(( _t1 - _t0 )) -ge 15 ]; then
+                _delay=2
+            fi
+            log "$_tag exited; respawning in ${_delay}s"
+            sleep "$_delay"
+            if [ "$_delay" -lt 15 ]; then
+                _delay=$(( _delay * 2 ))
+                [ "$_delay" -gt 15 ] && _delay=15
+            fi
+        done
+    ) &
+}
+
+# XSETTINGS daemon (GTK theme / font / cursor settings for X11 & GTK apps).
+# xsettingsd's built-in default is ~/.xsettingsd, so pass -c explicitly.
+if command -v xsettingsd >/dev/null 2>&1 \
+        && ! { command -v pgrep >/dev/null 2>&1 && pgrep -u "$(id -u)" -x xsettingsd >/dev/null 2>&1; }; then
+    XSETTINGS_CONF="${XDG_CONFIG_HOME:-$HOME/.config}/xsettingsd/xsettingsd.conf"
+    if [ ! -r "$XSETTINGS_CONF" ]; then
+        XSETTINGS_CONF=/etc/xsettingsd/xsettingsd.conf
+    fi
+    if [ -r "$XSETTINGS_CONF" ]; then
+        xsettingsd -c "$XSETTINGS_CONF" >/dev/null 2>&1 &
+    else
+        xsettingsd >/dev/null 2>&1 &
+    fi
 fi
 
-# ---------------------------------------------------------------------------
-# 3. Panel, system tray, network status and the polkit authentication agent.
-# ---------------------------------------------------------------------------
-xfce4-panel >/dev/null 2>&1 &
+if command -v pcmanfm >/dev/null 2>&1; then
+    if ! { command -v pgrep >/dev/null 2>&1 && pgrep -u "$(id -u)" -x pcmanfm >/dev/null 2>&1; }; then
+        supervise pcmanfm env \
+            GLIBC_TUNABLES=glibc.malloc.mmap_threshold=131072:glibc.malloc.trim_threshold=131072:glibc.malloc.tcache_count=0 \
+            pcmanfm --desktop
+    fi
+elif command -v swaybg >/dev/null 2>&1; then
+    log "pcmanfm not found; falling back to swaybg wallpaper"
+    if [ -f /usr/share/rpd-wallpaper/sunrise.jpg ]; then
+        swaybg -o '*' -i /usr/share/rpd-wallpaper/sunrise.jpg -m fill >/dev/null 2>&1 &
+    else
+        swaybg -o '*' -c '#222226' >/dev/null 2>&1 &
+    fi
+fi
 
-if command -v nm-applet >/dev/null 2>&1; then
-    nm-applet --indicator >/dev/null 2>&1 &
+if command -v wf-panel-pi >/dev/null 2>&1; then
+    if ! { command -v pgrep >/dev/null 2>&1 && pgrep -u "$(id -u)" -x wf-panel-pi >/dev/null 2>&1; }; then
+        supervise wf-panel-pi wf-panel-pi
+    fi
+else
+    log "WARNING: wf-panel-pi not installed"
 fi
 
 # lxpolkit is a lightweight GTK polkit agent (Debian trixie dropped
 # policykit-1-gnome); it prompts for the password when privileged actions
 # need user confirmation. (NetworkManager actions are pre-allowed for
 # netdev/sudo members via /etc/polkit-1/rules.d/50-rdk-networkmanager.rules,
-# so the boot-time Wi-Fi scan no longer triggers a password dialog.)
+# so wfplug-netman's boot-time Wi-Fi scan does not trigger a password dialog.)
 if command -v lxpolkit >/dev/null 2>&1; then
     lxpolkit >/dev/null 2>&1 &
 fi

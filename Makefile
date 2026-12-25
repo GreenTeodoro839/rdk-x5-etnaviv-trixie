@@ -41,7 +41,7 @@ help:
 	  '  make kernel [RECONFIG=1]          Build & export kernel Image, DTBs, stripped modules + manifest' \
 	  '  make mesa                         Cross-build Mesa 26.3.3 (vs-drm + M1 patch) into MESA_ROOT' \
 	  '  make rootfs [DESKTOP=1|0]         Build/sync Debian 13 rootfs with Mesa, rdk-wayland & env' \
-	  '                                    DESKTOP=1 (default) adds labwc + Xfce 4.20 + wayvnc + greetd' \
+	  '                                    DESKTOP=1 (default) adds labwc 0.20.2 + RPi Wayland shell + wayvnc + greetd' \
 	  '  make image                        Pack SD card image + embedded manifest + .sha256' \
 	  '  make verify-image                 Read-only loop-mount verification of IMG against repo/KERNEL_OUT' \
 	  '  make all                          kernel -> rootfs -> image -> verify-image' \
@@ -50,7 +50,7 @@ help:
 	  '  make deploy-module MODULE=... BOARD=u@ip  Deploy one built .ko from KERNEL_OUT to live board' \
 	  '  make deploy-tools  BOARD=u@ip     Deploy tools/rdk-wayland to live board' \
 	  '' \
-	  'DESKTOP=1 (default): labwc + Xfce 4.20 + wayvnc + greetd desktop image' \
+	  'DESKTOP=1 (default): labwc 0.20.2 + RPi Wayland shell + wayvnc + greetd desktop image' \
 	  '  ROOTFS=/mnt/rdk-build/rootfs-trixie-desktop' \
 	  '  IMG=/mnt/rdk-build/out/rdk-x5-trixie-etnaviv-desktop.img' \
 	  'DESKTOP=0: minimal Wayland/Kiosk image (as before)' \

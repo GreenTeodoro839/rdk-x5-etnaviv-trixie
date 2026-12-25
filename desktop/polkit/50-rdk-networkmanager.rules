@@ -1,6 +1,6 @@
 // RDK X5 desktop: NetworkManager polkit allowances.
 //
-// nm-applet's boot-time Wi-Fi scan hits org.freedesktop.NetworkManager.wifi.scan,
+// wfplug-netman's boot-time Wi-Fi scan hits org.freedesktop.NetworkManager.wifi.scan,
 // whose polkit default is "auth_admin" — so lxpolkit pops a "System policy
 // prevents Wi-Fi scans" password dialog over the freshly started desktop.
 // The interactive (sudo/netdev) desktop user is the administrator of this

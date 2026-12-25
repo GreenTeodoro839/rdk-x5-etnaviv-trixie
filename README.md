@@ -4,7 +4,7 @@
 
 - **配套内核仓库**：[GreenTeodoro839/x5-kernel](https://github.com/GreenTeodoro839/x5-kernel)（`etnaviv-wayland` 分支，基于 `D-Robotics/x5-kernel` `3.5.0` 6.1.83）
 - **核心目标**：以开源内核 `etnaviv` + Mesa 26.3.3（`kmsro` / `vs-drm`）替代闭源 `galcore` + X11，实现稳定无闪烁的 Wayland（Cage / Weston / labwc 桌面）硬件合成与 Chromium WebGL 硬件渲染，并修复 RDK X5 `sudo reboot` 掉入 BootROM、冷启动 Weston 选错 YUV-only CRTC、GC8000L 跨 PTA MMUv2/BLT/TS 隔离等问题。
-- **默认桌面**（`DESKTOP=1`）：labwc + Xfce 4.20 核心组件 + greetd 自动登录 + wayvnc 远程桌面（支持无显示器 headless VNC 启动）与 XWayland/GLX 兼容层。
+- **默认桌面**（`DESKTOP=1`）：labwc 0.20.2 + 树莓派 OS (Trixie) Wayland 桌面壳（`wf-panel-pi` / `pcmanfm-pi` / `PiXtrix` 主题图标光标 / `xsettingsd`）+ greetd 自动登录 + wayvnc 远程桌面（支持无显示器 headless VNC 启动）与 XWayland/GLX 兼容层，零 Xfce 组件。
 
 ## 实测性能与验收结果
 
@@ -23,16 +23,21 @@
 ├── Makefile                     # 唯一统一构建/部署/打包/校验入口（避免手工命令与发布产物漂移）
 ├── scripts/
 │   ├── build-kernel.sh          # 从 x5-kernel 仓库构建并导出 Image/DTB/modules + BUILD_MANIFEST.txt
-│   ├── build-trixie-rootfs.sh   # 幂等构建 Debian 13 (Trixie) arm64 rootfs（DESKTOP=1 默认叠加 labwc+Xfce 桌面）
+│   ├── build-trixie-rootfs.sh   # 幂等构建 Debian 13 (Trixie) arm64 rootfs（DESKTOP=1 默认叠加 labwc+树莓派 Wayland 桌面）
 │   ├── pack-sdcard.sh           # 生成 MBR 可刷写 SD 卡镜像、内嵌 /etc/rdk-x5-build-manifest.txt 与 .sha256
 │   ├── verify-image.sh          # 只读 loop 挂载逐项校验镜像与仓库/KERNEL_OUT 逐字节一致（含桌面栈与 libGLX）
 │   └── deploy-board.sh          # 仅从 KERNEL_OUT 与仓库部署到开发板，不手传临时文件
-├── desktop/                     # labwc + Xfce 4.20 + wayvnc + greetd 桌面栈配置模板（DESKTOP=1 时安装）
+├── desktop/                     # labwc 0.20.2 + 树莓派 Wayland 桌面壳 + wayvnc + greetd 配置模板（DESKTOP=1 时安装）
 │   ├── rdk-desktop.default      # -> /etc/default/rdk-desktop（输出模式 / VNC 开关）
 │   ├── bin/rdk-desktop-session  # -> /usr/local/bin（DRM/headless 后端选择 + 会话环境 + exec labwc）
 │   ├── bin/rdk-vnc              # -> /usr/local/bin（wayvnc start/stop/status/passwd/enable/disable/logs）
 │   ├── labwc/                   # rc.xml / menu.xml / environment / autostart -> /etc/xdg/labwc + ~/.config/labwc
-│   ├── xfce4/                   # 预置 xfce4-panel.xml（免首次向导）与 gtk-3.0 settings.ini
+│   ├── apt/                     # RPi 源 GPG key、DEB822 raspi.sources、白名单 pin、backports libwayland pin、gpgv 配置
+│   ├── wf-panel-pi/             # wf-panel-pi.ini（面板布局）-> /etc/xdg/wf-panel-pi + ~/.config/wf-panel-pi
+│   ├── pcmanfm/                 # pcmanfm.conf / desktop-items-0.conf -> /etc/xdg/pcmanfm/default + ~/.config/pcmanfm/default
+│   ├── gtk/                     # gtk-3.0-settings.ini（PiXtrix）-> /etc/gtk-3.0 + ~/.config/gtk-3.0
+│   ├── xsettingsd/              # xsettingsd.conf -> /etc/xsettingsd + ~/.config/xsettingsd
+│   ├── glib-schemas/            # 10_rdk-desktop.gschema.override（PiXtrix 接口默认值）
 │   ├── chromium/rdk-wayland     # -> /etc/chromium.d/rdk-wayland（Chromium Wayland/GLES/WebGL 旗标）
 │   ├── wayvnc.config            # -> /etc/xdg/rdk-desktop/wayvnc.config（用户 ~/.config/wayvnc/config 种子）
 │   └── greetd/config.toml       # -> /etc/greetd/config.toml（VT1 自动登录 + tuigreet 登录回退）
@@ -75,8 +80,8 @@ make kernel
 # 2. 交叉编译 Mesa 26.3.3（含 vs-drm + M1 补丁）
 make mesa
 
-# 3. 同步/构建 Debian 13 (Trixie) rootfs（DESKTOP=1 默认叠加 labwc + Xfce 4.20 +
-#    wayvnc + greetd 桌面栈；DESKTOP=0 保持最小 Kiosk rootfs）
+# 3. 同步/构建 Debian 13 (Trixie) rootfs（DESKTOP=1 默认叠加 labwc 0.20.2 + 树莓派
+#    Wayland 桌面壳 + wayvnc + greetd；DESKTOP=0 保持 100% 纯 Debian 最小 Kiosk rootfs）
 make rootfs               # DESKTOP=1 -> /mnt/rdk-build/rootfs-trixie-desktop
 make rootfs DESKTOP=0    # 最小化  -> /mnt/rdk-build/rootfs-trixie
 
@@ -116,14 +121,36 @@ RDK_MODE=1920x1080@60Hz ~/rdk-wayland/run-chromium
 RDK_MODE=1920x1080@60Hz ~/rdk-wayland/verify bands
 ```
 
-## 桌面会话：labwc + Xfce 4.20 + wayvnc + greetd（DESKTOP=1 默认）
+## 桌面会话：labwc 0.20.2 + 树莓派 Wayland 桌面壳 + wayvnc + greetd（DESKTOP=1 默认）
 
 `DESKTOP=1` 镜像开机即进入完整 Wayland 桌面：**greetd** 在 VT1 首次开机通过
 `[initial_session]` 自动以 `sunrise` 登录并启动 `/usr/local/bin/rdk-desktop-session`
-（labwc 窗口管理器 + xfce4-panel 面板 + Whisker 菜单 + Thunar + xfce4-terminal +
-nm-applet 托盘 + lxpolkit 授权代理 + PipeWire/pavucontrol 音频）；注销桌面后回到
-`tuigreet` 文字登录界面（Debian greetd 的 `_greetd` 系统用户），再次输入 sunrise
-密码即可重新进入桌面。`getty@tty1` 已被 mask，不会与 greetd 抢占 VT1。
+（labwc 0.20.2 窗口管理器 + `wf-panel-pi` 面板（smenu 菜单 / 启动器 / 窗口列表 /
+托盘 / 蓝牙 / `wfplug-netman` 网络 / `wfplug-volumepulse` 音量 / 时钟）+
+`pcmanfm-pi` 桌面图标与壁纸 + `lxterminal` 终端 + `geany` 编辑器 + `lxpolkit`
+授权代理 + `xsettingsd` + PipeWire/pavucontrol 音频），GTK/Qt 主题为 PiXtrix。
+注销桌面后回到 `tuigreet` 文字登录界面（Debian greetd 的 `_greetd` 系统用户），
+再次输入 sunrise 密码即可重新进入桌面。`getty@tty1` 已被 mask，不会与 greetd
+抢占 VT1。桌面完全不包含任何 Xfce 组件。
+
+**软件源与严格 APT 白名单 pin**：`DESKTOP=1` 才会写入 `archive.raspberrypi.com`
+（`desktop/apt/raspi.sources` DEB822 + `Signed-By` 固定 keyring）与
+`20-raspberrypi` pin（默认 `Package: *` 优先级 `-1`，仅白名单内的 `labwc 0.20.2`、
+`libwlroots-0.20`、面板插件、`pcmanfm-pi`、`PiXtrix` 等包以 `990` 放行）。`wayvnc`
+固定使用 Debian Trixie 的 `0.9.1-1`（绝不拉取 RPi 的 `wayvnc 0.10.x`，避免拖入
+`raspi-config`），`mesa*`、`chromium*` 同样保持 Debian backports/本地 overlay 来源；
+`libwayland*` 通过 `11-wayland-backports` 单独从 Debian `trixie-backports`（`1.26.0`）
+以 `990` 满足 `libwlroots-0.20` 版本要求。另外 Debian Trixie 默认的 `sqv` 会因 2026-02-01
+后的 SHA-1 自签策略拒绝 RPi 签名密钥，故 `99rpi-gpgv` 指定 APT 使用 `/usr/bin/gpgv`
+完成验签（不关闭任何签名校验）。`DESKTOP=0` 会清理全部 RPi 源/pin/key 文件，保持
+100% 纯 Debian Trixie。
+
+**从旧 Xfce 桌面 rootfs 迁移**：构建脚本在 `DESKTOP=1` 下会先通过 `dpkg-query`
+筛出已安装的旧 Xfce 包并 `apt-get purge` + `autoremove --purge`，删除
+`/etc/xdg/xfce4` 和 `~/.config/xfce4`；若检测到旧版用户种子（`autostart` 含
+`xfce4-panel` 或 `gtk-3.0/settings.ini` 为 `Adwaita`），会先删除这四个旧
+`labwc` 文件与 `settings.ini` 再重新播种；之后再次构建严格非破坏式保留用户修改。
+更多细节见 [`desktop/README.md`](desktop/README.md)。
 
 **显示模式与带宽**：`/etc/default/rdk-desktop` 默认 `RDK_DESKTOP_MODE=1280x720@60Hz`
 （`dc8000Nano` 重负载 0-underflow 实测模式），labwc autostart 用 `wlr-randr` 应用；

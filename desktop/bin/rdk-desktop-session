@@ -1,5 +1,5 @@
 #!/bin/bash
-# rdk-desktop-session — start the RDK X5 Wayland desktop (labwc + Xfce).
+# rdk-desktop-session — start the RDK X5 Wayland desktop (labwc + Raspberry Pi shell).
 #
 # Started by greetd:
 #   * [initial_session] auto-login (once per boot, via the greetd runfile), or
@@ -51,7 +51,13 @@ export RDK_DESKTOP_MODE RDK_DESKTOP_OUTPUT RDK_HEADLESS_MODE \
 # Static session environment
 # ---------------------------------------------------------------------------
 export XDG_SESSION_TYPE=wayland
-export XDG_CURRENT_DESKTOP=XFCE
+# pcmanfm-pi + lxmenu-data + xdg-desktop-portal-gtk expect LXDE session identity
+# and the lxde- menu prefix (/etc/xdg/menus/lxde-applications.menu).
+export XDG_CURRENT_DESKTOP=LXDE
+export XDG_MENU_PREFIX=lxde-
+export XCURSOR_THEME=PiXtrix
+export XCURSOR_SIZE=24
+mkdir -p "${HOME:-/home/sunrise}/Desktop" 2>/dev/null || true
 export WLR_RENDERER=gles2
 export GDK_BACKEND=wayland,x11
 # Semicolon-separated fallback list (native Wayland, then XWayland/X11).
