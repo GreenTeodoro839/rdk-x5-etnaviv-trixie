@@ -1,0 +1,151 @@
+<?xml version="1.0"?>
+
+<!--
+  Raspberry Pi Desktop (RPD) XDG application menu for RDK X5.
+
+  Derived from Raspberry Pi OS Trixie's rpd-common rpd-applications.menu while
+  reusing lxmenu-data's localized lxde-*.directory files (so we do not pull in
+  rpd-common / lightdm / raspi-config).
+
+  Top-level <Include><Category>Applications</Category></Include> together with
+  the trailing <Separator/><Merge type="files"/> in <Layout> places
+  pishutdown.desktop (Categories=Applications) at the bottom of the wf-panel-pi
+  Start Menu (smenu) below Preferences, matching Raspberry Pi OS.
+-->
+<Menu>
+
+	<Name>Applications</Name>
+	<Directory>lxde-menu-applications.directory</Directory>
+
+	<DefaultAppDirs/>
+	<DefaultDirectoryDirs/>
+	<DefaultMergeDirs/>
+
+	<Menu>
+		<Name>AudioVideo</Name>
+		<Directory>lxde-audio-video.directory</Directory>
+		<Include>
+			<Category>AudioVideo</Category>
+		</Include>
+	</Menu>
+
+	<Menu>
+		<Name>Development</Name>
+		<Directory>lxde-development.directory</Directory>
+		<Include>
+			<Category>Development</Category>
+		</Include>
+	</Menu>
+
+	<Menu>
+		<Name>Education</Name>
+		<Directory>lxde-education.directory</Directory>
+		<Include>
+			<Category>Education</Category>
+		</Include>
+	</Menu>
+
+	<Menu>
+		<Name>Game</Name>
+		<Directory>lxde-game.directory</Directory>
+		<Include>
+			<Category>Game</Category>
+		</Include>
+	</Menu>
+
+	<Menu>
+		<Name>Graphics</Name>
+		<Directory>lxde-graphics.directory</Directory>
+		<Include>
+			<Category>Graphics</Category>
+		</Include>
+	</Menu>
+
+	<Menu>
+		<Name>Network</Name>
+		<Directory>lxde-network.directory</Directory>
+		<Include>
+			<Category>Network</Category>
+		</Include>
+	</Menu>
+
+	<Menu>
+		<Name>Office</Name>
+		<Directory>lxde-office.directory</Directory>
+		<Include>
+			<Category>Office</Category>
+		</Include>
+	</Menu>
+
+	<Menu>
+		<Name>Science</Name>
+		<Directory>lxde-science-math.directory</Directory>
+		<Include>
+			<Category>Science</Category>
+		</Include>
+	</Menu>
+
+	<Menu>
+		<Name>Settings</Name>
+		<Directory>lxde-settings.directory</Directory>
+		<Include>
+			<Or>
+				<Category>Settings</Category>
+				<Category>PackageManager</Category>
+			</Or>
+		</Include>
+	</Menu>
+
+	<Menu>
+		<Name>System</Name>
+		<Directory>lxde-system-tools.directory</Directory>
+		<Include>
+			<Category>System</Category>
+		</Include>
+	</Menu>
+
+	<Menu>
+		<Name>Utility</Name>
+		<Directory>lxde-utility.directory</Directory>
+		<Include>
+			<Category>Utility</Category>
+		</Include>
+	</Menu>
+
+	<Menu>
+		<Name>Other</Name>
+		<Directory>lxde-other.directory</Directory>
+		<OnlyUnallocated/>
+		<Include>
+			<And>
+				<Not><Category>Core</Category></Not>
+				<Not><Category>Settings</Category></Not>
+				<Not><Category>Screensaver</Category></Not>
+			</And>
+		</Include>
+	</Menu>
+
+	<Include>
+		<Category>Applications</Category>
+	</Include>
+
+	<Layout>
+		<Menuname>Development</Menuname>
+		<Menuname>Education</Menuname>
+		<Menuname>Science</Menuname>
+		<Menuname>Office</Menuname>
+		<Menuname>Network</Menuname>
+		<Menuname>AudioVideo</Menuname>
+		<Menuname>Graphics</Menuname>
+		<Menuname>Game</Menuname>
+		<Menuname>Other</Menuname>
+		<Menuname>System</Menuname>
+		<Menuname>Utility</Menuname>
+		<Merge type="menus"/>
+		<Separator/>
+		<Menuname>Settings</Menuname>
+		<Separator/>
+		<Merge type="files"/>
+	</Layout>
+
+</Menu>

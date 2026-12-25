@@ -44,11 +44,14 @@ for f in \
     /usr/lib/menu-cache/menu-cached \
     /usr/share/applications/pcmanfm.desktop \
     /usr/share/applications/lxterminal.desktop \
+    /usr/share/applications/pishutdown.desktop \
+    /usr/share/pishutdown/ui/pishutdown.ui \
     /usr/share/themes/PiXtrix/index.theme \
     /usr/share/icons/PiXtrix/index.theme \
     /usr/share/icons/PiXtrix/cursors \
     /usr/share/rpd-wallpaper/sunrise.jpg \
-    /etc/xdg/menus/lxde-applications.menu; do
+    /etc/xdg/menus/lxde-applications.menu \
+    /etc/xdg/menus/rpd-applications.menu; do
     [ -e "$MNT$f" ] || die "desktop file/binary missing: $f"
 done
 [ -s "$MNT/usr/share/glib-2.0/schemas/gschemas.compiled" ] \
@@ -132,8 +135,47 @@ done
 
 grep -q '^LABWC_FALLBACK_OUTPUT=NOOP-fallback' "$MNT/home/$USER_NAME/.config/labwc/environment" \
     || die "LABWC_FALLBACK_OUTPUT=NOOP-fallback missing from labwc environment"
+grep -q '^XDG_MENU_PREFIX=rpd-$' "$MNT/home/$USER_NAME/.config/labwc/environment" \
+    || die "XDG_MENU_PREFIX=rpd- missing from labwc environment"
+grep -q '^export XDG_MENU_PREFIX=rpd-$' "$MNT/usr/local/bin/rdk-desktop-session" \
+    || die "export XDG_MENU_PREFIX=rpd- missing from rdk-desktop-session"
+grep -q '^Categories=Applications' "$MNT/usr/share/applications/pishutdown.desktop" \
+    || die "pishutdown.desktop missing Categories=Applications"
+grep -q '^Exec=pishutdown$' "$MNT/usr/share/applications/pishutdown.desktop" \
+    || die "pishutdown.desktop missing Exec=pishutdown"
 grep -q '^gtk-theme-name=PiXtrix' "$MNT/home/$USER_NAME/.config/gtk-3.0/settings.ini" \
     || die "seeded gtk-3.0/settings.ini does not use PiXtrix"
+
+python3 - "$MNT/etc/xdg/menus/rpd-applications.menu" "$MNT/usr/share/desktop-directories" <<'EOF_PY'
+import os
+import sys
+import xml.etree.ElementTree as ET
+
+menu_path, dir_root = sys.argv[1], sys.argv[2]
+root = ET.parse(menu_path).getroot()
+assert root.tag == 'Menu', f'{menu_path}: root must be <Menu>, got {root.tag}'
+
+cats = [el.text.strip() for el in root.findall('./Include/Category') if el.text]
+assert 'Applications' in cats, \
+    f'{menu_path}: top-level <Include><Category>Applications</Category> missing (required for pishutdown)'
+
+layout = root.find('./Layout')
+assert layout is not None, f'{menu_path}: top-level <Layout> missing'
+layout_items = list(layout)
+assert len(layout_items) >= 3, f'{menu_path}: top-level <Layout> too short'
+assert layout_items[-1].tag == 'Merge' and layout_items[-1].get('type') == 'files', \
+    f'{menu_path}: <Layout> must end with <Merge type="files"/> so pishutdown appears at menu bottom'
+assert layout_items[-2].tag == 'Separator', \
+    f'{menu_path}: <Layout> must place <Separator/> before bottom <Merge type="files"/>'
+assert layout_items[-3].tag == 'Menuname' and (layout_items[-3].text or '').strip() == 'Settings', \
+    f'{menu_path}: expected <Menuname>Settings</Menuname> above bottom separator'
+
+for dir_el in root.findall('.//Directory'):
+    fname = (dir_el.text or '').strip()
+    assert fname, f'{menu_path}: empty <Directory> element'
+    assert os.path.isfile(os.path.join(dir_root, fname)), \
+        f'{menu_path}: referenced desktop-directory missing: {fname}'
+EOF_PY
 
 for f in "$MNT/etc/xdg/labwc/autostart" "$MNT/home/$USER_NAME/.config/labwc/autostart"; do
     grep -q kanshi "$f" || die "$f does not reference kanshi"

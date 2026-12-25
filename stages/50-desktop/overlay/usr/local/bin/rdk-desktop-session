@@ -47,10 +47,11 @@ export RDK_DESKTOP_MODE RDK_DESKTOP_OUTPUT RDK_HEADLESS_MODE
 # Static session environment
 # ---------------------------------------------------------------------------
 export XDG_SESSION_TYPE=wayland
-# pcmanfm-pi + lxmenu-data + xdg-desktop-portal-gtk expect LXDE session identity
-# and the lxde- menu prefix (/etc/xdg/menus/lxde-applications.menu).
+# pcmanfm-pi + wfplug-menu (SHOW_IN_LXDE) + xdg-desktop-portal-gtk expect LXDE
+# session identity, while XDG_MENU_PREFIX=rpd- selects
+# /etc/xdg/menus/rpd-applications.menu (exposing pishutdown at menu bottom).
 export XDG_CURRENT_DESKTOP=LXDE
-export XDG_MENU_PREFIX=lxde-
+export XDG_MENU_PREFIX=rpd-
 export XCURSOR_THEME=PiXtrix
 export XCURSOR_SIZE=24
 [ -n "${HOME:-}" ] && mkdir -p "$HOME/Desktop" 2>/dev/null || true

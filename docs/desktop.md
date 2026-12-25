@@ -13,11 +13,12 @@ from `stages/50-desktop/overlay/`:
 | Source path | Target destination (owner) |
 | --- | --- |
 | `stages/50-desktop/overlay/etc/default/rdk-desktop` | `/etc/default/rdk-desktop` (root) — output mode/headless fallback knobs (VNC lives in `/etc/wayvnc/config`) |
-| `stages/50-desktop/overlay/usr/local/bin/rdk-desktop-session` | `/usr/local/bin/rdk-desktop-session` (root, 0755) — session launcher: DRM/headless backend selection, seat handling, env exports (`XDG_CURRENT_DESKTOP=LXDE`, `XDG_MENU_PREFIX=lxde-`, `XCURSOR_THEME=PiXtrix`), execs `labwc` |
+| `stages/50-desktop/overlay/usr/local/bin/rdk-desktop-session` | `/usr/local/bin/rdk-desktop-session` (root, 0755) — session launcher: DRM/headless backend selection, seat handling, env exports (`XDG_CURRENT_DESKTOP=LXDE`, `XDG_MENU_PREFIX=rpd-`, `XCURSOR_THEME=PiXtrix`), execs `labwc` |
 | `stages/50-desktop/overlay/etc/xdg/labwc/rc.xml` | `/etc/xdg/labwc/rc.xml` + seeded `~/.config/labwc/rc.xml` — `<openbox_config xmlns="http://openbox.org/3.4/rc">` root (required by `librpcc_pipanel.so`'s XPath `/o:openbox_config/o:theme`), PiXtrix theme (`cornerRadius 0`, `Nunito Sans` 11 Light), Root Left Press no-op / Right Press `root-menu`, `Super_L` smenu |
 | `packages/rdk-rpcc-about/src/rdk-rpcc-about.c` | Cross-compiled by `packages/rdk-rpcc-about/Makefile` to `/usr/lib/aarch64-linux-gnu/rpcc/librpcc_about.so`; upstream RPi binary diverted to `/usr/lib/aarch64-linux-gnu/rpcc-diverted/librpcc_about.so.rpi` (outside `rpcc/`, because `rpcc` loads every file in its plugin directory) via `dpkg-divert --package rdk-x5-desktop --add --rename`. Reads `/sys/firmware/devicetree/base/model`, `/sys/class/socinfo/{ddr_size,ddr_type,ddr_freq,soc_name,board_id,soc_uid}`, `/etc/machine-id`, `/etc/rdk-x5-build-manifest.txt` and apt history |
 | `stages/50-desktop/overlay/etc/xdg/labwc/menu.xml` | `/etc/xdg/labwc/menu.xml` + seeded `~/.config/labwc/menu.xml` — root menu (Terminal, Chromium, File Manager, Geany, pavucontrol, Appearance via `rpcc desktop`, Reconfigure, `pishutdown`) |
-| `stages/50-desktop/overlay/etc/xdg/labwc/environment` | `/etc/xdg/labwc/environment` + seeded `~/.config/labwc/environment` (`LABWC_FALLBACK_OUTPUT=NOOP-fallback`, `XCURSOR_THEME=PiXtrix`, `XCURSOR_SIZE=24`, `XDG_MENU_PREFIX=lxde-`) |
+| `stages/50-desktop/overlay/etc/xdg/labwc/environment` | `/etc/xdg/labwc/environment` + seeded `~/.config/labwc/environment` (`LABWC_FALLBACK_OUTPUT=NOOP-fallback`, `XCURSOR_THEME=PiXtrix`, `XCURSOR_SIZE=24`, `XDG_MENU_PREFIX=rpd-`) |
+| `stages/50-desktop/overlay/etc/xdg/menus/rpd-applications.menu` | `/etc/xdg/menus/rpd-applications.menu` (root) — Raspberry Pi Desktop menu spec reusing `lxmenu-data`'s localized `lxde-*.directory` files, with top-level `<Include><Category>Applications</Category></Include>` + trailing `<Separator/><Merge type="files"/>` so `pishutdown.desktop` (Logout/Shutdown) renders at the bottom of the `smenu` Start Menu below Preferences |
 | `stages/50-desktop/overlay/etc/xdg/labwc/autostart` | `/etc/xdg/labwc/autostart` + seeded `~/.config/labwc/autostart` (0755, POSIX `sh`) — wlr-randr initial mode, kanshi hotplug persistence, `xsettingsd`, supervised `pcmanfm --desktop`, supervised `wf-panel-pi`, `lxpolkit` (VNC is managed by systemd, not autostart) |
 | `stages/50-desktop/overlay/etc/xdg/wf-panel-pi/wf-panel-pi.ini` | `/etc/xdg/wf-panel-pi/wf-panel-pi.ini` + seeded `~/.config/wf-panel-pi/wf-panel-pi.ini` — panel layout (`smenu`, `launchers`, `window-list`, `tray`, `ejecter`, `bluetooth`, `netman`, `volumepulse`, `clock`; `wfplug-cpu` stays installed as optional plugin) |
 | `stages/50-desktop/overlay/etc/xdg/pcmanfm/default/{pcmanfm.conf,desktop-items-0.conf}` | `/etc/xdg/pcmanfm/default/` + seeded `~/.config/pcmanfm/default/` — wallpaper `sunrise.jpg` (`crop`), `Nunito Sans Light 11`, `lxterminal` terminal, `show_wm_menu=0` |
@@ -91,6 +92,15 @@ receive Raspberry Pi APT source/pin/key files (`40-kiosk/verify.sh` asserts this
   `rpcc desktop`.
 - **`menu-cached` path**: shipped by `libmenu-cache-bin` at
   `/usr/lib/menu-cache/menu-cached` (not `/usr/bin`).
+- **Start Menu shutdown/logout entry (`rpd-applications.menu`)**: upstream
+  `pishutdown.desktop` declares `Categories=Applications`, which `lxmenu-data`'s
+  `lxde-applications.menu` does not include at top level (burying it under
+  `Other`). Because `rpd-common` is excluded (it pulls in `lightdm`,
+  `raspi-config`, `firmware-brcm80211`, etc.), `50-desktop/overlay` ships
+  `/etc/xdg/menus/rpd-applications.menu` referencing `lxmenu-data`'s localized
+  `lxde-*.directory` files and sets `XDG_MENU_PREFIX=rpd-` in both
+  `rdk-desktop-session` and `labwc/environment` so `wf-panel-pi` / `wfplug-menu`
+  and `pcmanfm-pi` expose `pishutdown` at the bottom of the Start Menu.
 
 ## Design notes (RDK X5 specifics)
 
