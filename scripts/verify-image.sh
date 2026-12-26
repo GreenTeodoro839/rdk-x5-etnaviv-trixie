@@ -71,7 +71,6 @@ BOARD_HOSTNAME="${BOARD_HOSTNAME:-rdk-x5}"
 BOARD_USER="${BOARD_USER:-sunrise}"
 BOARD_TIMEZONE="${BOARD_TIMEZONE:-Asia/Shanghai}"
 PRIMARY_DTB="${PRIMARY_DTB:-x5-rdk-v1p0.dtb}"
-WAVE5_FW="${WAVE5_FW:-}"
 
 if [ -z "${STAGES:-}" ]; then
     profile_mk="$REPO_ROOT/configs/profiles/$PROFILE.mk"
@@ -112,7 +111,7 @@ for stage in "${stage_list[@]}"; do
         log "Verifying stage: $stage ..."
         (
             export STAGE_DIR="$stage_dir" MNT REPO_ROOT BOARD BOARD_DIR PROFILE \
-                KERNEL_OUT DEBIAN_SUITE TARGET_ARCH MESA_VERSION WAVE5_FW \
+                KERNEL_OUT DEBIAN_SUITE TARGET_ARCH MESA_VERSION \
                 BOARD_HOSTNAME BOARD_USER BOARD_TIMEZONE PRIMARY_DTB
             set -euo pipefail
             # shellcheck disable=SC1090,SC1091

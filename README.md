@@ -1,10 +1,10 @@
 # RDK X5 · Debian 13 (Trixie) + etnaviv GPU + Wayland 镜像构建框架
 
-> **已归档**。自制 rootfs 停止维护。后续项目使用官方 RDK OS，以保留原厂多媒体和硬件支持。以下内容仅记录实验结果，最后收录的 NV12 补丁未随归档重新构建验证。
+> **GPU-only 分支**。仅集成 etnaviv GPU、vs-drm 显示及相关修复；不集成 Wave5 VPU、camsys 或 GC820/N2D。官方多媒体和摄像头支持需另行移植。
 
 面向 D-Robotics RDK X5（Horizon Sunrise 5，Vivante GC8000L rev `0x6214` + `vs-drm` `dc8000Nano`）的轻量级 Debian 13 (Trixie) arm64 镜像构建框架：以开源内核 `etnaviv` + Mesa 26.3.3（`kmsro` / `vs-drm`）替代闭源 `galcore` + X11，实现稳定无闪烁的 Wayland 硬件合成与 Chromium WebGL 硬件加速。
 
-- **配套内核仓库**：[GreenTeodoro839/x5-kernel](https://github.com/GreenTeodoro839/x5-kernel)（`etnaviv-wayland` 分支，基于 `D-Robotics/x5-kernel` `3.5.0` 6.1.83）
+- **配套内核仓库**：[GreenTeodoro839/x5-kernel](https://github.com/GreenTeodoro839/x5-kernel)（`etnaviv-ubuntu` 分支，基于 `D-Robotics/x5-kernel` `3.5.0` 6.1.83，仅含 GPU、显示及复位修复）
 - **核心特性**：干净的 `debootstrap` 缓存 tarball（每次构建全新 rootfs，零历史迁移逻辑）、Profile 驱动的阶段化 rootfs 构建、严格的 APT pin 白名单、逐字节 stage 镜像校验。
 - **默认桌面**（`PROFILE=desktop`）：labwc 0.20.2 + 树莓派 OS (Trixie) Wayland 桌面壳（`wf-panel-pi` / `pcmanfm-pi` / `PiXtrix` 主题）+ greetd 自动登录 + wayvnc 0.10.x 远程桌面（支持无显示器 Headless VNC）+ XWayland/GLX，零 Xfce 组件。
 
@@ -91,7 +91,7 @@ make release
 
 # 从构建产物/本仓库部署到在线开发板（TARGET=user@ip）：
 make deploy-kernel TARGET=sunrise@192.168.0.100
-make deploy-module MODULE=kernel/drivers/media/platform/chips-media/wave5/wave5.ko TARGET=sunrise@192.168.0.100
+make deploy-module MODULE=kernel/drivers/gpu/drm/etnaviv/etnaviv.ko TARGET=sunrise@192.168.0.100
 make deploy-mesa TARGET=sunrise@192.168.0.100
 make deploy-tools TARGET=sunrise@192.168.0.100
 
@@ -101,7 +101,7 @@ make distclean
 ```
 
 > - 内核源码默认位于 `$(CACHE_DIR)/sources/x5-kernel`，请在执行 `make kernel` 前将 `x5-kernel` 克隆到该路径（或在 `local.mk` 中指向已有内核仓库）。
-> - `VENDOR_FW_DIR`（板载 Wi-Fi/BT 固件目录）与 `WAVE5_FW`（Wave5 VPU 固件文件路径）可在 `local.mk` 中指定；未提供时自动跳过。
+> - `VENDOR_FW_DIR`（板载 Wi-Fi/BT 固件目录）可在 `local.mk` 中指定；未提供时自动跳过。
 > - `make image` 会在镜像旁生成 `.sha256`、`.manifest.txt`、`.packages.txt` sidecar 文件，并在 rootfs 内嵌入 `/etc/rdk-x5-build-manifest.txt`。
 
 ## 板上启动与验收

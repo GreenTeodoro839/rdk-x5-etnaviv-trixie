@@ -19,5 +19,3 @@ grep -Fq "/usr/local/lib/aarch64-linux-gnu/libGLX_mesa.so.0" <<<"$LD_CACHE_STRIN
 check_service_enabled "multi-user.target.wants/seatd.service" "seatd.service"
 grep -q -- '--ozone-platform=wayland' "$MNT/etc/chromium.d/rdk-wayland" \
     || die "/etc/chromium.d/rdk-wayland lacks --ozone-platform=wayland"
-grep -q -- '--enable-features=PreferV4L2VideoAcceleration' "$MNT/etc/chromium.d/rdk-wayland" \
-    || die "/etc/chromium.d/rdk-wayland lacks --enable-features=PreferV4L2VideoAcceleration"

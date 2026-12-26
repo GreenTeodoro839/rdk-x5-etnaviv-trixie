@@ -17,12 +17,10 @@ CACHE_DIR="${CACHE_DIR:-$REPO_ROOT/cache}"
 OUT_DIR="${OUT_DIR:-$REPO_ROOT/out}"
 KERNEL_SRC="${KERNEL_SRC:-$CACHE_DIR/sources/x5-kernel}"
 HOBOT_DRIVERS_SRC="${HOBOT_DRIVERS_SRC:-$CACHE_DIR/sources/x5-hobot-drivers}"
-CAMSYS_SRC="${CAMSYS_SRC:-$CACHE_DIR/sources/x5-drv-camsys}"
 KERNEL_BUILD="${KERNEL_BUILD:-$WORK_DIR/kernel}"
 KERNEL_OUT="${KERNEL_OUT:-$OUT_DIR/kernel}"
 MESA_ROOT="${MESA_ROOT:-$OUT_DIR/mesa-$MESA_VERSION}"
 VENDOR_FW_DIR="${VENDOR_FW_DIR:-}"
-WAVE5_FW="${WAVE5_FW:-}"
 
 if [ -z "${STAGES:-}" ] && [ -f "$REPO_ROOT/configs/profiles/$PROFILE.mk" ]; then
     STAGES="$(sed -n 's/^STAGES[[:space:]]*:=[[:space:]]*//p' "$REPO_ROOT/configs/profiles/$PROFILE.mk")"
@@ -68,8 +66,6 @@ else
     printf '  KERNEL_SRC         = %s (not a git checkout yet)\n' "$KERNEL_SRC"
 fi
 printf '  HOBOT_DRIVERS_SRC  = %s (%s)\n' "$HOBOT_DRIVERS_SRC" "$([ -d "$HOBOT_DRIVERS_SRC" ] && echo present || echo missing)"
-printf '  CAMSYS_SRC         = %s (Kconfig: %s)\n' "$CAMSYS_SRC" \
-    "$([ -f "$CAMSYS_SRC/Kconfig" ] && echo present || echo missing)"
 printf '  KERNEL_BUILD       = %s\n' "$KERNEL_BUILD"
 printf '  KERNEL_OUT         = %s (Image: %s, BUILD_MANIFEST.txt: %s)\n' "$KERNEL_OUT" \
     "$([ -f "$KERNEL_OUT/Image" ] && echo present || echo missing)" \
@@ -77,7 +73,6 @@ printf '  KERNEL_OUT         = %s (Image: %s, BUILD_MANIFEST.txt: %s)\n' "$KERNE
 printf '  MESA_ROOT          = %s (libgallium-%s.so: %s)\n' "$MESA_ROOT" "$MESA_VERSION" \
     "$([ -f "$MESA_ROOT/usr/local/lib/aarch64-linux-gnu/libgallium-$MESA_VERSION.so" ] && echo present || echo missing)"
 printf '  VENDOR_FW_DIR      = %s\n' "${VENDOR_FW_DIR:-(unset)}"
-printf '  WAVE5_FW           = %s\n' "${WAVE5_FW:-(unset)}"
 
 if [ "$missing" -gt 0 ]; then
     die "$missing required host tool(s) missing"

@@ -23,9 +23,4 @@ if [ -n "${VENDOR_FW_DIR:-}" ] && [ -d "$VENDOR_FW_DIR" ]; then
     done
 fi
 
-if [ -n "${WAVE5_FW:-}" ] && [ -f "$WAVE5_FW" ]; then
-    install -d -m 0755 "$FW_DST/cnm"
-    install -o root -g root -m 0644 "$WAVE5_FW" "$FW_DST/cnm/wave521cl_x5_codec_fw.bin"
-fi
-
 chown -R root:root "$FW_DST"

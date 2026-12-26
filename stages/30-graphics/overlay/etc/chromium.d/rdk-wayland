@@ -1,7 +1,6 @@
-# Chromium flags for the RDK X5 Wayland desktop (etnaviv / Mesa GLES + Wave5 VPU).
+# Chromium flags for the RDK X5 Wayland desktop (etnaviv / Mesa GLES).
 #
 # Sourced by Debian's /usr/bin/chromium wrapper (see /etc/chromium.d/README),
 # so every Chromium launch — panel launcher, labwc menu, terminal — picks up
-# native Wayland + ANGLE GLES + hardware WebGL with the Vivante GPU and V4L2
-# M2M hardware video decoding with the Wave5 VPU.
-CHROMIUM_FLAGS="$CHROMIUM_FLAGS --ozone-platform=wayland --ignore-gpu-blocklist --use-gl=angle --use-angle=gles-egl --disable-features=Vulkan --enable-webgl --enable-features=PreferV4L2VideoAcceleration"
+# native Wayland + ANGLE GLES + hardware WebGL with the Vivante GPU.
+CHROMIUM_FLAGS="$CHROMIUM_FLAGS --ozone-platform=wayland --ignore-gpu-blocklist --use-gl=angle --use-angle=gles-egl --disable-features=Vulkan --enable-webgl"

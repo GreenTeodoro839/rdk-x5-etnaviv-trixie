@@ -7,15 +7,11 @@ OUT_DIR   := /mnt/rdk-build/out
 
 KERNEL_SRC        := /mnt/rdk-build/src/x5-kernel
 HOBOT_DRIVERS_SRC := /mnt/rdk-build/src/x5-hobot-drivers
-# Out-of-tree x5-drv-camsys checkout (branch 3.5.0); defaults to $(CACHE_DIR)/sources/x5-drv-camsys.
-# Override CAMSYS_SRC in gitignored local.mk with a host-specific path if checked out elsewhere.
-# CAMSYS_SRC := $(CACHE_DIR)/sources/x5-drv-camsys
 
 # Optional overrides for pre-built kernel/Mesa trees:
 # KERNEL_BUILD := /mnt/rdk-build/out/kbuild
 # KERNEL_OUT   := /mnt/rdk-build/out/kernel
 # MESA_ROOT    := /mnt/rdk-build/out/mesa-26.3.3-root
 
-# Optional vendor Wi-Fi/BT firmware directory and Wave5 VPU firmware blob:
+# Optional vendor Wi-Fi/BT firmware directory:
 # VENDOR_FW_DIR := /mnt/rdk-build/board-ref/firmware
-# WAVE5_FW      := /mnt/rdk-build/out/wave521cl_x5_codec_fw.bin

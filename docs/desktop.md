@@ -34,7 +34,7 @@ from `stages/50-desktop/overlay/`:
 | `stages/50-desktop/apt-overlay/etc/apt/preferences.d/20-raspberrypi` | `/etc/apt/preferences.d/20-raspberrypi` — default `Pin-Priority: -1`, allowlist `990` |
 | `stages/50-desktop/apt-overlay/etc/apt/preferences.d/11-wayland-backports` | `/etc/apt/preferences.d/11-wayland-backports` — `libwayland-{client0,server0,cursor0,egl1}` at `990` from Debian `trixie-backports` |
 | `stages/50-desktop/apt-overlay/etc/apt/apt.conf.d/99rpi-gpgv` | `/etc/apt/apt.conf.d/99rpi-gpgv` — `APT::Key::GPGVCommand "/usr/bin/gpgv";` |
-| `stages/30-graphics/overlay/etc/chromium.d/rdk-wayland` | `/etc/chromium.d/rdk-wayland` (root, installed by `30-graphics`) — Chromium Wayland/GLES/WebGL + Wave5 V4L2 video decode flags |
+| `stages/30-graphics/overlay/etc/chromium.d/rdk-wayland` | `/etc/chromium.d/rdk-wayland` (root, installed by `30-graphics`) — Chromium Wayland/GLES/WebGL flags |
 | `stages/50-desktop/overlay/etc/wayvnc/config` | `/etc/wayvnc/config` (root:vnc 0640, dir 0750) — dual-stack `::` port `5900`, `enable_auth=true`, `enable_pam=true`, `relax_encryption=true` |
 | `stages/50-desktop/overlay/etc/systemd/system/wayvnc.service.d/rdk-x5.conf` | Drop-in over RPi `wayvnc.service`: skips `wayvnc-run.sh` (`/etc/default/keyboard` & Pi-only `WAYVNC_CMA`), exports `ETNA_MESA_DEBUG=no_ts`, runs `wayvnc --detached --gpu --render-cursor` directly |
 | `stages/50-desktop/overlay/etc/systemd/system/wayvnc-control.service.d/rdk-x5.conf` | Waits briefly for `/run/wayvnc/wayvncctl.sock` and runs `/usr/sbin/wayvnc-control.py` under `/usr/bin/python3` |

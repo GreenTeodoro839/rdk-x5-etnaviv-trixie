@@ -1,6 +1,7 @@
 work/
 cache/
 out/
+/build
 /local.mk
 *.img
 *.img.xz

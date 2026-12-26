@@ -20,9 +20,7 @@ if [ -n "${KERNEL_OUT:-}" ] && [ -f "$KERNEL_OUT/Image" ]; then
     [ -n "$KVER" ] || die "no kernel version dir under $KERNEL_OUT/modules/lib/modules"
     for mod in \
         "kernel/drivers/gpu/drm/etnaviv/etnaviv.ko" \
-        "kernel/drivers/gpu/drm/verisilicon/vs_drm.ko" \
-        "kernel/drivers/misc/verisilicon/gc820/vio_n2d.ko" \
-        "kernel/drivers/media/platform/chips-media/wave5/wave5.ko"; do
+        "kernel/drivers/gpu/drm/verisilicon/vs_drm.ko"; do
         cmp -s "$MNT/lib/modules/$KVER/$mod" "$KERNEL_OUT/modules/lib/modules/$KVER/$mod" \
             || die "kernel module mismatch: $mod"
     done
@@ -37,8 +35,3 @@ done
 
 check_service_enabled "local-fs.target.wants/rdk-grow-rootfs.service" "rdk-grow-rootfs.service"
 check_service_enabled "multi-user.target.wants/rdk-wifi-antenna.service" "rdk-wifi-antenna.service"
-
-if [ -n "${WAVE5_FW:-}" ] && [ -f "$WAVE5_FW" ]; then
-    cmp -s "$MNT/lib/firmware/cnm/wave521cl_x5_codec_fw.bin" "$WAVE5_FW" \
-        || die "Wave5 VPU firmware mismatch"
-fi
