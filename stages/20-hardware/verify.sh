@@ -4,6 +4,8 @@ set -euo pipefail
 DTB_NAME="${PRIMARY_DTB:-x5-rdk-v1p0.dtb}"
 
 check_overlay_matches "$BOARD_DIR/overlay"
+[ "$(readlink "$MNT/vendor/etc/firmware")" = /lib/firmware ] \
+    || die "/vendor/etc/firmware must point to /lib/firmware for AIC Wi-Fi"
 
 cmp -s "$MNT/boot/boot.cmd" "$BOARD_DIR/boot/boot.cmd" || die "/boot/boot.cmd mismatch"
 [ -s "$MNT/boot/boot.scr" ] || die "/boot/boot.scr missing or empty"
