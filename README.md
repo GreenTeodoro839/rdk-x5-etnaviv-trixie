@@ -4,7 +4,7 @@
 
 面向 D-Robotics RDK X5（Horizon Sunrise 5，Vivante GC8000L rev `0x6214` + `vs-drm` `dc8000Nano`）的轻量级 Debian 13 (Trixie) arm64 镜像构建框架：以开源内核 `etnaviv` + Mesa 26.3.3（`kmsro` / `vs-drm`）替代闭源 `galcore` + X11，实现稳定无闪烁的 Wayland 硬件合成与 Chromium WebGL 硬件加速。
 
-- **配套内核仓库**：[GreenTeodoro839/x5-kernel](https://github.com/GreenTeodoro839/x5-kernel)（`etnaviv-ubuntu` 分支，基于 `D-Robotics/x5-kernel` `3.5.0` 6.1.83，仅含 GPU、显示及复位修复）
+- **配套内核仓库**：[GreenTeodoro839/x5-kernel](https://github.com/GreenTeodoro839/x5-kernel)（`etnaviv-gpu-only` 分支，基于 `D-Robotics/x5-kernel` `3.5.0` 6.1.83，仅含 GPU、显示及复位修复）
 - **核心特性**：干净的 `debootstrap` 缓存 tarball（每次构建全新 rootfs，零历史迁移逻辑）、Profile 驱动的阶段化 rootfs 构建、严格的 APT pin 白名单、逐字节 stage 镜像校验。
 - **默认桌面**（`PROFILE=desktop`）：labwc 0.20.2 + 树莓派 OS (Trixie) Wayland 桌面壳（`wf-panel-pi` / `pcmanfm-pi` / `PiXtrix` 主题）+ greetd 自动登录 + wayvnc 0.10.x 远程桌面（支持无显示器 Headless VNC）+ XWayland/GLX，零 Xfce 组件。
 
