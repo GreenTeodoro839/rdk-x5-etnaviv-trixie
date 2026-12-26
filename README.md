@@ -1,5 +1,7 @@
 # RDK X5 · Debian 13 (Trixie) + etnaviv GPU + Wayland 镜像构建框架
 
+> **已归档**。自制 rootfs 停止维护。后续项目使用官方 RDK OS，以保留原厂多媒体和硬件支持。以下内容仅记录实验结果，最后收录的 NV12 补丁未随归档重新构建验证。
+
 面向 D-Robotics RDK X5（Horizon Sunrise 5，Vivante GC8000L rev `0x6214` + `vs-drm` `dc8000Nano`）的轻量级 Debian 13 (Trixie) arm64 镜像构建框架：以开源内核 `etnaviv` + Mesa 26.3.3（`kmsro` / `vs-drm`）替代闭源 `galcore` + X11，实现稳定无闪烁的 Wayland 硬件合成与 Chromium WebGL 硬件加速。
 
 - **配套内核仓库**：[GreenTeodoro839/x5-kernel](https://github.com/GreenTeodoro839/x5-kernel)（`etnaviv-wayland` 分支，基于 `D-Robotics/x5-kernel` `3.5.0` 6.1.83）

@@ -1,0 +1,99 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: GreenTeodoro839 <zhangyiping2007@gmail.com>
+Date: Fri, 25 Dec 2026 23:00:00 +0800
+Subject: [PATCH] etnaviv: sample linear NV12 dmabufs as R8/RG88 when supported
+
+On GC8000L rev 0x6214 (ETNA_FEATURE_LINEAR_TEXTURE_SUPPORT), routing NV12
+imports through the YUV420 tiler forces a per-frame BLT copy into a tiled
+YUYV shadow and runs out of GPU FE budget at 4K. Advertise native NV12
+sampling as unsupported on such GPUs so Gallium's dri2 frontend keeps
+DRM_FORMAT_NV12 + DRM_FORMAT_MOD_LINEAR advertised via its lowered YUV
+path and imports the two dmabuf planes directly as R8_UNORM (luma) and
+R8G8_UNORM (chroma), which the GL frontend samples with two linear texture
+views and converts YUV->RGB in shader.
+
+Linear imports of these R8/RG88 planes are checked against their actual
+row width at import time instead of RS-padded width. Direct linear
+sampling additionally requires 64-byte-aligned stride and offset; odd
+resolutions that do not meet this still import cleanly and fall back to
+the existing tiled shadow copy. DRM_FORMAT_LINEAR-only modifier queries
+and external_only stay unchanged and consistent with lowered sampling.
+
+Set ETNA_MESA_DEBUG=yuv_tiler to force the legacy YUV420 tiler path for
+live A/B comparison.
+---
+diff --git a/src/gallium/drivers/etnaviv/etnaviv_debug.h b/src/gallium/drivers/etnaviv/etnaviv_debug.h
+index 734b6ed..b77d8da 100644
+--- a/src/gallium/drivers/etnaviv/etnaviv_debug.h
++++ b/src/gallium/drivers/etnaviv/etnaviv_debug.h
+@@ -46,6 +46,7 @@ enum etna_dbg {
+    ETNA_DBG_ML_MSGS         = BITFIELD_BIT(8),
+ 
+    /* Bypasses */
++   ETNA_DBG_YUV_TILER       = BITFIELD_BIT(9), /* Force YUV420 tiler for NV12 */
+    ETNA_DBG_NO_TS           = BITFIELD_BIT(12), /* Disable TS */
+    ETNA_DBG_NO_AUTODISABLE  = BITFIELD_BIT(13), /* Disable autodisable */
+    ETNA_DBG_NO_SUPERTILE    = BITFIELD_BIT(14), /* Disable supertile */
+diff --git a/src/gallium/drivers/etnaviv/etnaviv_screen.c b/src/gallium/drivers/etnaviv/etnaviv_screen.c
+index 6c70434..9c54218 100644
+--- a/src/gallium/drivers/etnaviv/etnaviv_screen.c
++++ b/src/gallium/drivers/etnaviv/etnaviv_screen.c
+@@ -66,6 +66,7 @@ static const struct debug_named_value etna_debug_options[] = {
+    {"ml_msgs",        ETNA_DBG_ML_MSGS, "Print ML messages"},
+    {"dump_shaders",   ETNA_DBG_DUMP_SHADERS, "Dump shaders"},
+    {"no_ts",          ETNA_DBG_NO_TS, "Disable TS"},
++   {"yuv_tiler",      ETNA_DBG_YUV_TILER, "Force YUV420 tiler for NV12"},
+    {"no_autodisable", ETNA_DBG_NO_AUTODISABLE, "Disable autodisable"},
+    {"no_supertile",   ETNA_DBG_NO_SUPERTILE, "Disable supertiles"},
+    {"no_early_z",     ETNA_DBG_NO_EARLY_Z, "Disable early z"},
+@@ -475,7 +476,9 @@ gpu_supports_texture_format(struct etna_screen *screen, uint32_t fmt,
+       supported = gpu_supports_texture_desc(screen);
+ 
+    if (etna_format_needs_yuv_tiler(format))
+-      supported = VIV_FEATURE(screen, ETNA_FEATURE_YUV420_TILER);
++      supported = VIV_FEATURE(screen, ETNA_FEATURE_YUV420_TILER) &&
++                  (!VIV_FEATURE(screen, ETNA_FEATURE_LINEAR_TEXTURE_SUPPORT) ||
++                   DBG_ENABLED(ETNA_DBG_YUV_TILER));
+ 
+    if (!supported)
+       return false;
+diff --git a/src/gallium/drivers/etnaviv/etnaviv_texture.c b/src/gallium/drivers/etnaviv/etnaviv_texture.c
+index 4ac600f..c7b830d 100644
+--- a/src/gallium/drivers/etnaviv/etnaviv_texture.c
++++ b/src/gallium/drivers/etnaviv/etnaviv_texture.c
+@@ -281,8 +281,13 @@ etna_resource_sampler_compatible(struct etna_resource *res)
+       return true;
+ 
+    /* This GPU supports texturing from linear textures? */
+-   if (res->layout == ETNA_LAYOUT_LINEAR && VIV_FEATURE(screen, ETNA_FEATURE_LINEAR_TEXTURE_SUPPORT))
++   if (res->layout == ETNA_LAYOUT_LINEAR && VIV_FEATURE(screen, ETNA_FEATURE_LINEAR_TEXTURE_SUPPORT)) {
++      if (res->base.format == PIPE_FORMAT_R8_UNORM ||
++          res->base.format == PIPE_FORMAT_R8G8_UNORM)
++         return res->levels[0].stride % 64 == 0 &&
++                res->levels[0].offset % 64 == 0;
+       return true;
++   }
+ 
+    /* Otherwise, only support tiled layouts */
+    if (res->layout != ETNA_LAYOUT_TILED)
+diff --git a/src/gallium/drivers/etnaviv/etnaviv_resource.c b/src/gallium/drivers/etnaviv/etnaviv_resource.c
+index 5fabe2c..962c35c 100644
+--- a/src/gallium/drivers/etnaviv/etnaviv_resource.c
++++ b/src/gallium/drivers/etnaviv/etnaviv_resource.c
+@@ -1036,9 +1036,14 @@ etna_resource_from_handle(struct pipe_screen *pscreen,
+    /* The DDX must give us a BO which conforms to our padding size.
+     * The stride of the BO must be greater or equal to our padded
+     * stride. The size of the BO must accomodate the padded height. */
+-   if (level->stride < util_format_get_stride(tmpl->format, level->padded_width)) {
++   unsigned min_stride_width = level->padded_width;
++   if (rsc->layout == ETNA_LAYOUT_LINEAR &&
++       (tmpl->format == PIPE_FORMAT_R8_UNORM || tmpl->format == PIPE_FORMAT_R8G8_UNORM))
++      min_stride_width = level->width;
++
++   if (level->stride < util_format_get_stride(tmpl->format, min_stride_width)) {
+       BUG("BO stride %u is too small for RS engine width padding (%u, format %s)",
+-          level->stride, util_format_get_stride(tmpl->format, level->padded_width),
++          level->stride, util_format_get_stride(tmpl->format, min_stride_width),
+           util_format_name(tmpl->format));
+       goto fail;
+    }
