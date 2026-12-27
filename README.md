@@ -104,6 +104,42 @@ make distclean
 > - `VENDOR_FW_DIR`（板载 Wi-Fi/BT 固件目录）可在 `local.mk` 中指定；未提供时自动跳过。
 > - `make image` 会在镜像旁生成 `.sha256`、`.manifest.txt`、`.packages.txt` sidecar 文件，并在 rootfs 内嵌入 `/etc/rdk-x5-build-manifest.txt`。
 
+## 网络启动（Docker TFTP + NFS rootfs，免刷 SD 卡）
+
+内核已内置 `CONFIG_ROOT_NFS` / `CONFIG_IP_PNP_DHCP` 与有线网卡驱动（`STMMAC` 等均为 `=y`），无需 initramfs 即可挂载 NFS 根文件系统。本功能由 `packages/netboot-server/`（Docker 镜像配方）+ `scripts/netboot.sh` + 模板 `boards/rdk-x5/boot/netboot.cmd` 组成，**不改 `boot.cmd`、不影响 SD 镜像 `make verify`**，也**不在宿主机安装 NFS/TFTP 软件包、不写宿主机 `/etc/exports` 或调用宿主机 `rpcbind`**。
+
+服务端架构（两个容器共用 `rdk-x5-netboot-server:<suite>` 镜像，由 `make netboot` 自动构建启动）：
+
+- `rdk-x5-netboot-nfs`：独立 bridge 网络命名空间（`--privileged`）跑内核 `nfsd` 与容器内部 `rpcbind`，仅映射固定 `2049`（NFS）和 `20048`（mountd）端口；`nfsroot` 显式指定 `port`/`mountport` 绕过宿主机 111 端口 `rpcbind`。停止时自动 `exportfs -ua` 并 `rpc.nfsd 0`（保持容器 `rpcbind` 到最后，避免内核服务注销 RPC 10s 超时卡死退出），清理后内核无残留导出。
+- `rdk-x5-netboot-tftp`：`network_mode: host` 直绑宿主机网卡 IP 的 UDP/69（非 `--privileged`），避免 TFTP 随机 TID 源端口经过 bridge NAT 丢包；只读挂载 TFTP 目录。
+
+使用步骤（板子需接**有线网线**到本机所在局域网；U-Boot 与内核挂载 NFS 根分区都不走 Wi-Fi）：
+
+```bash
+# 1. 同步现有 KERNEL_OUT / ROOTFS 产物、生成 netboot boot.scr、构建镜像并启动容器
+make netboot
+# 服务 IP 默认按宿主默认路由自动探测；可显式指定：make netboot NETBOOT_SERVER_IP=192.168.0.10
+
+# 2. 一次性把网络引导脚本写入现有 SD 卡（二选一）：
+#    a) 板子先用 SD 正常开机联网，通过 SSH 安装（自动把 /boot/boot.scr 备份为 /boot/boot.scr.sd）：
+make netboot-install-sd TARGET=sunrise@192.168.0.x
+#    b) 或用读卡器把 SD ext4 根分区挂到本机后安装：
+# make netboot-install-sd SD_ROOT=/path/to/mounted-rootfs
+
+# 3. 板子重启即走网络启动：TFTP 拉 Image + DTB，NFS 挂 WORK_DIR/netboot/rootfs 作为 /。
+#    TFTP/DTB 下载失败会自动 source SD 上的 /boot/boot.scr.sd 回退到原 SD 系统。
+```
+
+日常迭代（容器 bind mount 目录，同步即对容器实时生效，无需重启容器）：
+
+- **改内核**：`make kernel && make netboot-sync`，然后板端 `sudo reboot`。`netboot-sync` 同时把新 `Image`/`hobot/*.dtb` 放进 TFTP、把模块同步进 NFS rootfs 并跑 `depmod`（模块与内核自动保持一致）。
+- **改 rootfs**：直接改本机导出目录 `$WORK_DIR/netboot/rootfs`（与构建用 `$ROOTFS` 隔离，默认增量同步不会删你在板上对 NFS rootfs 装的软件/配置）。需要从构建 rootfs 完全重建导出副本时加 `SYNC_ROOTFS=1`。
+- **IP 策略**：U-Boot TFTP 阶段默认用静态 IP（默认取服务器同网段 `.77`，避免部分路由器不应答 U-Boot DHCP 导致几分钟超时；可用 `NETBOOT_UBOOT_IP=192.168.0.x` 指定，或 `NETBOOT_UBOOT_IP=dhcp` 切回 U-Boot DHCP）。进入 Linux 内核后默认用 `ip=dhcp` 从局域网网关获取板端 IP（NFS 服务器地址写死为本机 IP，不依赖 DHCP `serverip`）。想固定板端 Linux IP 可加 `NETBOOT_IP=192.168.0.x`（生成 `ip=<ip>::<gateway>:<netmask>:rdk-x5:eth0:off` 传给内核，可用 `make netboot-install-sd` 把更新后的脚本写回 SD 卡）。
+- **彻底拔掉 SD 卡验证（不落 U-Boot env 改动）**：进 U-Boot 命令行执行（或串口操作）：
+  `setenv ipaddr <未被占用的同网段静态IP>; setenv serverip <本机IP>; tftp ${scriptaddr} boot.scr; source ${scriptaddr}`
+  （脚本会先用 TFTP 拉 DTB，无 SD 时跳过 `config.txt` overlay）。验证稳定后再考虑改 SPI NAND 上的 U-Boot `bootcmd` 持久化。
+- **回退与关停**：恢复 SD 引导执行 `make netboot-restore-sd TARGET=sunrise@<板子IP>`（会把 SD 卡上的 `boot.scr.sd` 还原回 `boot.scr`，板子当前从 NFS 运行时也会自动找到并临时挂载 SD 分区操作），然后板子重启；本机关停服务用 `make netboot-down`，查看状态用 `make netboot-status`。
+
 ## 板上启动与验收
 
 镜像默认保持 `/home/sunrise` 干净。需要压测或扫描线验收时，先执行 `make deploy-tools TARGET=sunrise@192.168.0.x` 推送工具，再在板上运行：

@@ -6,8 +6,8 @@ This repository is a lightweight Debian 13 (Trixie) image build framework for D-
 
 - `configs/versions.env`: single source of truth for upstream versions (`DEBIAN_SUITE`, `TARGET_ARCH`, `MESA_VERSION`, `WAYLAND_PROTOCOLS_VERSION`), included by `configs/common.mk` and read by `lib/common.sh` (`load_versions`).
 - `configs/common.mk`: repo defaults and repo-local path variables (overridable via `local.mk` or CLI). Profile lists live in `configs/profiles/*.mk`. Local path overrides belong in a gitignored `local.mk` (template: `local.mk.example`).
-- `boards/<board>/`: board-specific `board.mk` (`BOARD_HOSTNAME`, `BOARD_USER`, etc.), `boot/boot.cmd`, and board `overlay/` (`fstab`, module configs, systemd services, board scripts). Hostname/hosts/sudoers are generated from board variables.
-- `packages/`: custom compiled software and standalone package builders (`mesa/`, `rdk-rpcc-about/`, `rdk-wayvnc-compat/`). Every package installs from its own directory (`overlay/`, `Makefile`, `build.sh`).
+- `boards/<board>/`: board-specific `board.mk` (`BOARD_HOSTNAME`, `BOARD_USER`, etc.), `boot/boot.cmd` (SD image boot script), `boot/netboot.cmd` (Docker netboot template used by `scripts/netboot.sh`, never baked into SD images or checked by stage `verify.sh`), and board `overlay/` (`fstab`, module configs, systemd services, board scripts). Hostname/hosts/sudoers are generated from board variables.
+- `packages/`: custom compiled software and standalone package builders (`mesa/`, `rdk-rpcc-about/`, `rdk-wayvnc-compat/`, `netboot-server/` Docker TFTP/NFS image). Every package installs from its own directory (`overlay/`, `Makefile`, `build.sh`).
 - `stages/<NN-name>/`: rootfs build stages. Stage order and membership come from `configs/profiles/*.mk`.
 - `lib/`: shared shell helpers (`common.sh`, `chroot.sh`, `overlay.sh`, `verify.sh`) sourced by runner/verify scripts.
 - `scripts/`: host-side entry scripts invoked by the `Makefile`.

@@ -18,7 +18,8 @@ MESA_ENV := REPO_ROOT="$(REPO_ROOT)" MESA_VERSION="$(MESA_VERSION)" \
 	MESA_TARBALL_URL="$(MESA_TARBALL_URL)" CACHE_DIR="$(CACHE_DIR)"
 
 .PHONY: help doctor status kernel mesa mesa-rebuild rootfs image verify all release \
-	deploy-kernel deploy-module deploy-mesa deploy-tools clean distclean
+	deploy-kernel deploy-module deploy-mesa deploy-tools \
+	netboot netboot-up netboot-sync netboot-install-sd netboot-restore-sd netboot-status netboot-down clean distclean
 
 help:
 	@printf '%s\n' \
@@ -38,6 +39,11 @@ help:
 	  '  make deploy-module MODULE=... TARGET=u@ip  Deploy a single .ko module to a live board' \
 	  '  make deploy-mesa TARGET=u@ip         Deploy Mesa overlay to a live board' \
 	  '  make deploy-tools TARGET=u@ip        Deploy hardware verification tools to a live board' \
+	  '  make netboot                         Sync artifacts + start Docker TFTP/NFS server (netboot-up)' \
+	  '  make netboot-sync                    Fast sync Image/DTB/modules + boot.scr (no container restart)' \
+	  '  make netboot-install-sd TARGET=u@ip  Write netboot boot.scr to SD (backs up boot.scr.sd, works from NFS too)' \
+	  '  make netboot-restore-sd TARGET=u@ip  Restore SD boot.scr from backup boot.scr.sd (revert to SD boot)' \
+	  '  make netboot-status / netboot-down   Show server status / stop & remove server container' \
 	  '  make clean                           Remove WORK_DIR' \
 	  '  make distclean                       Remove WORK_DIR and OUT_DIR (keeps CACHE_DIR)' \
 	  '' \
@@ -155,6 +161,45 @@ deploy-mesa:
 deploy-tools:
 	@test -n "$(TARGET)" || { echo "ERROR: set TARGET=sunrise@<ip>" >&2; exit 1; }
 	./scripts/deploy-board.sh --tools "$(TARGET)"
+
+NETBOOT_ENV = REPO_ROOT="$(REPO_ROOT)" BOARD="$(BOARD)" BOARD_DIR="$(REPO_ROOT)/boards/$(BOARD)" \
+	KERNEL_OUT="$(KERNEL_OUT)" ROOTFS="$(ROOTFS)" PRIMARY_DTB="$(PRIMARY_DTB)" WORK_DIR="$(WORK_DIR)" \
+	NETBOOT_DIR="$(NETBOOT_DIR)" NETBOOT_TFTP_DIR="$(NETBOOT_TFTP_DIR)" NETBOOT_ROOTFS="$(NETBOOT_ROOTFS)" \
+	NETBOOT_SERVER_IP="$(NETBOOT_SERVER_IP)" NETBOOT_IP="$(NETBOOT_IP)" \
+	NETBOOT_UBOOT_IP="$(NETBOOT_UBOOT_IP)" NETBOOT_GATEWAY="$(NETBOOT_GATEWAY)" \
+	NETBOOT_NETMASK="$(NETBOOT_NETMASK)" NETBOOT_ETHADDR="$(NETBOOT_ETHADDR)" \
+	NETBOOT_IMAGE="$(NETBOOT_IMAGE)" NETBOOT_CONTAINER="$(NETBOOT_CONTAINER)" \
+	TARGET="$(TARGET)" SD_ROOT="$(SD_ROOT)" SYNC_ROOTFS="$(SYNC_ROOTFS)"
+
+netboot: netboot-up
+
+netboot-up:
+	sudo $(NETBOOT_ENV) ./scripts/netboot.sh up
+
+netboot-sync:
+	sudo $(NETBOOT_ENV) ./scripts/netboot.sh sync
+
+netboot-install-sd: netboot-sync
+	@if [ -n "$(SD_ROOT)" ]; then \
+	  sudo $(NETBOOT_ENV) ./scripts/netboot.sh install-sd; \
+	else \
+	  test -n "$(TARGET)" || { echo "ERROR: set TARGET=sunrise@<ip> or SD_ROOT=<mounted-sd-root>"; exit 1; }; \
+	  $(NETBOOT_ENV) ./scripts/netboot.sh install-sd; \
+	fi
+
+netboot-restore-sd:
+	@if [ -n "$(SD_ROOT)" ]; then \
+	  sudo $(NETBOOT_ENV) ./scripts/netboot.sh restore-sd; \
+	else \
+	  test -n "$(TARGET)" || { echo "ERROR: set TARGET=sunrise@<ip> or SD_ROOT=<mounted-sd-root>"; exit 1; }; \
+	  $(NETBOOT_ENV) ./scripts/netboot.sh restore-sd; \
+	fi
+
+netboot-status:
+	$(NETBOOT_ENV) ./scripts/netboot.sh status
+
+netboot-down:
+	$(NETBOOT_ENV) ./scripts/netboot.sh down
 
 clean:
 	@case "$(WORK_DIR)" in ""|"/") echo "ERROR: unsafe WORK_DIR '$(WORK_DIR)'" >&2; exit 1 ;; esac
