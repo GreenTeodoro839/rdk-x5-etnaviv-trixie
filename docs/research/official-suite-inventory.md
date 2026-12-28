@@ -24,7 +24,7 @@
 | `/usr/local/lib/python3.10/dist-packages`（pip 安装） | 392 MB |
 | `/opt/tros/humble`（TROS 节点） | 1.1 GB |
 | `/opt/ros/humble`（ROS 2 Humble 基础） | 102 MB |
-| `/opt/hobot/model/x5/basic`（33 个 `.bin` 模型） | 471 MB |
+| `/opt/hobot/model/x5/basic`（34 个 `.bin` 模型） | 471 MB |
 | `/usr/hobot/lib`（`hobot-camera` + `hobot-multimedia` 的 332 个库） | 111 MB |
 
 厂商包之外没有散装的私有库或二进制；`/usr/bin`、`/usr/lib` 下不属于任何包的文件都是 Ubuntu 的 alternatives 符号链接或 pip 安装产物。
@@ -51,7 +51,7 @@
 | `hobot-dnn` 3.0.4 | `/usr/bin/dnn_server`、`/usr/include/dnn/*.h`（11 个） | 推理服务进程、开发头文件 |
 | `hobot-multimedia` 3.0.5 | `libhbmem.so.1`、`libcnn_intf.so.1`、`libalog.so.1` | `libdnn` 的三个直接依赖 |
 | `hobot-sp-samples` 3.0.7 | `/usr/sbin/hrt_model_exec`、`hrt_bin_dump` | 模型校验与推理命令行工具 |
-| `hobot-models-basic` 1.2.0 | `/opt/hobot/model/x5/basic/*.bin`（33 个） | 分类、检测、分割量化模型 |
+| `hobot-models-basic` 1.2.0 | `/opt/hobot/model/x5/basic/*.bin`（34 个） | 分类、检测、分割量化模型 |
 
 `readelf -d` 实测：`libdnn.so` 的 DT_NEEDED 只有 `libcnn_intf.so.1`、`libhbmem.so.1`、`libhbrt_bayes_aarch64.so`、`libalog.so.1` 和 libc/libm/libstdc++；`libhbrt`、`libhbmem`、`libcnn_intf`、`libalog` 只依赖 libc/libm。最高符号版本 `GLIBCXX_3.4.29`，Debian 13 可直接加载。
 
@@ -155,3 +155,13 @@ RDK X5（`board_id` 302，Debian 13 desktop rootfs，经 netboot NFS 启动）�
 - `make deploy-bpu` 通过 ssh 部署后，`hrt_model_exec 1.24.5` 报告 `BPU Platform Version(1.3.6)! soc info(x5)`、`HBRT 3.15.55.0`、`DNN Runtime 1.24.5`。
 - `resnet18_224x224_nv12.bin`：加载到 DDR 约 335–406 ms；单帧推理 3.3–3.4 ms；200 帧 `perf` 平均 3.55 ms、约 280 FPS（单线程）。
 - 重启后 `bpu_hw_io_x5` 由 `modules-load.d` 自动加载，`/dev/bpu`、`/dev/bpu_core0`、`/dev/ion` 权限为 `0666`，普通用户 `sunrise` 不加 `sudo` 即可完成 `model_info`、`infer`、`perf`；greetd 与 wayvnc 正常启动，无回归。
+
+随后用完整重建的 desktop rootfs（`make rootfs`，含 `25-bpu` 全部 34 个模型、Mesa、桌面，2.4 GB）通过 `SYNC_ROOTFS=1 make netboot-sync` 整体替换 NFS rootfs 并重启，`make image` + `make verify` 对 `rdk-x5-trixie-desktop.img` 全部阶段通过。板上 `/etc/rdk-x5-rootfs.json` 为 `desktop` 且含 `25-bpu`，`hobot_dnn_version` 为 `3.0.4`，`/opt/hobot/model/x5/basic` 为 471 MB。普通用户实测：
+
+| 模型 | 结果 |
+| --- | --- |
+| `mobilenetv2_224x224_nv12.bin` | 单帧 2.78 ms |
+| `resnet18_224x224_nv12.bin` | 200 帧平均 3.56 ms，约 280 FPS；`--core_id 0` 与 `--core_id 1` 分别约 279 FPS |
+| `yolov8_640x640_nv12.bin` | 100 帧平均 12.1 ms，约 82 FPS |
+
+注意该版本 `hrt_model_exec` 的 `--core_id` 有效值为 0 和 1（帮助文本中"2 for core 1"已过时，传 2 报 `bpuCoreId is invalid`）。整体替换 NFS rootfs 会让板子生成新的 SSH host key，需要 `ssh-keygen -R` 清理旧条目。

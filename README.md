@@ -121,7 +121,7 @@ make distclean
 | `libdnn.so`、`libhbrt_bayes_aarch64.so`、`libcnn_intf.so.1`、`libhbmem.so.1`、`libalog.so.1` | `/usr/local/lib/` | `VENDOR_RDK_IMAGE` 提取（`make bpu`） |
 | `hrt_model_exec`、`hrt_bin_dump` | `/usr/local/bin/` | 同上 |
 | `hb_dnn.h` 等头文件 | `/usr/local/include/dnn/` | 同上 |
-| 33 个 `.bin` 量化模型 | `/opt/hobot/model/x5/basic/` | 同上 |
+| 34 个 `.bin` 量化模型 | `/opt/hobot/model/x5/basic/` | 同上 |
 
 开机时 `bpu_hw_io_x5` 由 `modules-load.d` 加载并自动带上 BPU framework，`/dev/bpu*`、`/dev/ion` 对所有用户开放。板上验证：
 
