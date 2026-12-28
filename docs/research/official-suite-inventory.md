@@ -191,3 +191,17 @@ Python 与 `hrut_bpuprofile` 实测（同一块板）：
 3. 标定数据用约 100 张有代表性的图，预处理必须和训练一致，保存为 float32 二进制；mean/scale 写在 yaml 里。
 4. X5 用 `march: bayes-e`（不是 `bernoulli2`），NV12 输入尺寸必须为偶数，`input_layout_rt` 对 nv12 留空，`core_num` 只支持 1，追求性能用 `O3`。板端输入是 Y 平面 + 交错 UV 的 H×W×1.5 字节。
 5. 产物与日志保存在构建机 `/mnt/rdk-build/scratch/model-convert/`（不入库）。
+
+## 6. BPU 调频策略
+
+BPU 的 devfreq 设备是 `/sys/class/devfreq/3a000000.bpu`，只有 500 MHz 和 996 MHz 两档。设备树没有指定 governor，内核配置（`CONFIG_BPU_ONDEMAND_GOVERNOR=m`）与官方完全一致，官方系统里也没有任何服务切换 governor，所以官方板子与本仓库镜像默认都是 `performance`，即 BPU 常驻 996 MHz。
+
+在板上对三种 governor 做了实测（ResNet18 单线程 1000 帧、YOLOv8n 640 单线程 300 帧、ResNet18 双线程各 800 帧）：
+
+| governor | 行为 | ResNet18 | YOLOv8n 640 |
+| --- | --- | --- | --- |
+| `performance`（默认） | 始终 996 MHz | 3.49 ms，287 FPS | 12.1 ms，82 FPS |
+| `bpu_ondemand`（厂商模块 `bpu_governor`） | 空闲降到 500 MHz；负载下始终不升频，`busy_thres` 降到 40、双线程并发也停在 500 MHz；负载结束后空闲时反而升到 996 MHz | 5.75 ms，174 FPS | 15.0 ms，67 FPS |
+| `simple_ondemand`（通用） | BPU 驱动未提供负载统计，没有 `upthreshold` 等调参文件，始终 996 MHz | 3.49 ms，287 FPS | — |
+
+结论：不启用厂商 governor。它按 BPU 占用率 85% 以上才升频，而单线程推理的 CPU 侧开销使占用率远低于阈值，结果等同于把 BPU 锁在 500 MHz，推理慢约 40%，且升降频方向存在异常。默认保持 `performance`；需要省电时可用 `echo powersave > /sys/class/devfreq/3a000000.bpu/governor` 锁定 500 MHz，或用 `userspace` 配合 `userspace/set_freq` 手动设频。

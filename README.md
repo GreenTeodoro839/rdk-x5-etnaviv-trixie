@@ -137,7 +137,7 @@ hrt_model_exec infer --model_file /opt/hobot/model/x5/basic/resnet18_224x224_nv1
     --input_file_path <NV12 文件> --input_format yuv420_nv12 --model_input_height 224 --model_input_width 224
 ```
 
-C/C++ 开发只需 `#include <dnn/hb_dnn.h>` 并链接 `-ldnn`（`/usr/local/include`、`/usr/local/lib` 在工具链默认搜索路径中）。性能分析用 `sudo hrut_bpuprofile -b 0 -r 1`（BPU 占用率）或 `-t`（各 FC 耗时）。
+C/C++ 开发只需 `#include <dnn/hb_dnn.h>` 并链接 `-ldnn`（`/usr/local/include`、`/usr/local/lib` 在工具链默认搜索路径中）。性能分析用 `sudo hrut_bpuprofile -b 0 -r 1`（BPU 占用率）或 `-t`（各 FC 耗时）。BPU 和官方镜像一样固定在 996 MHz（devfreq governor 为 `performance`）；厂商的 `bpu_ondemand` governor 在本内核上不会随负载升频，实测会让推理慢约 40%，因此不启用，详见 `docs/research/official-suite-inventory.md` 第 6 节。
 
 官方 Python 示例依赖 `hbm_runtime`，其扩展绑定 CPython 3.10 ABI，Debian 13 的 Python 3.13 无法加载。镜像内置独立的 CPython 3.10 与预装好的 venv，直接用它运行官方 `pydev_demo` / `rdk_model_zoo` 的 Python 示例：
 
