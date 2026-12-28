@@ -94,6 +94,7 @@ assert_meta_field board "$BOARD"
 assert_meta_field profile "$PROFILE"
 assert_meta_field stages "$STAGES"
 assert_meta_field mesa_version "$MESA_VERSION"
+assert_meta_field hobot_dnn_version "$HOBOT_DNN_VERSION"
 assert_meta_field board_hostname "$BOARD_HOSTNAME"
 assert_meta_field board_user "$BOARD_USER"
 assert_meta_field board_timezone "$BOARD_TIMEZONE"
@@ -111,7 +112,7 @@ for stage in "${stage_list[@]}"; do
         log "Verifying stage: $stage ..."
         (
             export STAGE_DIR="$stage_dir" MNT REPO_ROOT BOARD BOARD_DIR PROFILE \
-                KERNEL_OUT DEBIAN_SUITE TARGET_ARCH MESA_VERSION \
+                KERNEL_OUT DEBIAN_SUITE TARGET_ARCH MESA_VERSION HOBOT_DNN_VERSION \
                 BOARD_HOSTNAME BOARD_USER BOARD_TIMEZONE PRIMARY_DTB
             set -euo pipefail
             # shellcheck disable=SC1090,SC1091

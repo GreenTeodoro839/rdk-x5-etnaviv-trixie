@@ -1,0 +1,157 @@
+# 官方 RDK X5 套件组成清单与移植分级
+
+本文记录对 D-Robotics 官方 RDK X5 镜像的逐包审计结果，作为把官方生态按需移植到本仓库 Debian 13（Trixie）根文件系统的依据。结论来自 dpkg 数据库、ELF 依赖和内核符号的只读检查，不依赖记忆或文档描述。
+
+审计对象：`rdk-x5-ubuntu22-preinstalled-desktop-3.5.0-arm64.img`（Ubuntu 22.04.5，kernel 6.1.83，官方内核提交 `6e685bd2a`）。
+
+从镜像导出的参考文件（构建机本地，不入库）：
+
+| 文件 | 内容 |
+|---|---|
+| `board-ref/official-dpkg-status` | 官方镜像完整 dpkg status |
+| `board-ref/official-vendor-packages.txt` | 按 TROS / hobot 分组的 73 个厂商包清单 |
+| `board-ref/kernel-modules/bpu_hw_io_x5.ko` | 从官方镜像 `lib/modules/6.1.83/extra/` 提取的预编译 BPU 硬件 IO 模块 |
+| `board-ref/vendor-firmware/` | AIC8800D80 Wi-Fi/BT 固件 |
+| `board-ref/running-6.1.83.config` | 官方运行内核配置 |
+
+## 1. 总览
+
+官方套件由 **73 个 dpkg 厂商包**（19 个 `hobot-*` + 54 个 `tros-humble-*`）和少量非 dpkg 内容组成：
+
+| 非 dpkg 内容 | 体积 |
+|---|---|
+| `/app`（C/C++、Python、多媒体、40-pin 示例） | 424 MB |
+| `/usr/local/lib/python3.10/dist-packages`（pip 安装） | 392 MB |
+| `/opt/tros/humble`（TROS 节点） | 1.1 GB |
+| `/opt/ros/humble`（ROS 2 Humble 基础） | 102 MB |
+| `/opt/hobot/model/x5/basic`（33 个 `.bin` 模型） | 471 MB |
+| `/usr/hobot/lib`（`hobot-camera` + `hobot-multimedia` 的 332 个库） | 111 MB |
+
+厂商包之外没有散装的私有库或二进制；`/usr/bin`、`/usr/lib` 下不属于任何包的文件都是 Ubuntu 的 alternatives 符号链接或 pip 安装产物。
+
+## 2. 分层清单
+
+### 2.1 内核与启动层（不移植）
+
+| 包 | 内容 |
+|---|---|
+| `hobot-boot` 3.1.0 | `/boot/Image`、`Image-rt`、948 个 `.ko`、`S70loadko`、`blacklist-x5.conf` |
+| `hobot-dtb` 3.0.8 | `/boot/hobot/*.dts|dtb` 全套和 `overlays/*.dtbo` |
+| `hobot-miniboot` 3.0.9 | bootloader 固件与更新器 |
+| `hobot-kernel-headers` 3.0.4 | 42k 个内核头文件 |
+
+本仓库自行构建内核。官方 `S70loadko` 加载而本仓库内核没有的模块：camsys 全家（`hobot_camsys`、`hobot_vin_vnode/vcon`、`hobot_sensor`、`hobot_mipiphy/mipicsi`、`hobot_deserial`、`hobot_gdc`、`hobot_isi_sensor`、`hobot_osd`、`hobot_lpwm`、`vs_*_nat`、`vs_*_v4l`）、`galcore`、`vio_n2d`、`hobot_vpu`、`hobot_codec_vnode`。官方模块树同时包含 `wave5.ko`。
+
+### 2.2 BPU 运行时（第一优先级移植）
+
+| 来源 | 文件 | 说明 |
+|---|---|---|
+| `hobot-dnn` 3.0.4 | `/usr/lib/libdnn.so`、`libhbrt_bayes_aarch64.so` | BPU 推理核心与 Bernoulli 运行时 |
+| `hobot-dnn` 3.0.4 | `/usr/lib/libopencv_world.so.3.4.5` | 自带 OpenCV，`libdnn` 不依赖它，不移植 |
+| `hobot-dnn` 3.0.4 | `/usr/bin/dnn_server`、`/usr/include/dnn/*.h`（11 个） | 推理服务进程、开发头文件 |
+| `hobot-multimedia` 3.0.5 | `libhbmem.so.1`、`libcnn_intf.so.1`、`libalog.so.1` | `libdnn` 的三个直接依赖 |
+| `hobot-sp-samples` 3.0.7 | `/usr/sbin/hrt_model_exec`、`hrt_bin_dump` | 模型校验与推理命令行工具 |
+| `hobot-models-basic` 1.2.0 | `/opt/hobot/model/x5/basic/*.bin`（33 个） | 分类、检测、分割量化模型 |
+
+`readelf -d` 实测：`libdnn.so` 的 DT_NEEDED 只有 `libcnn_intf.so.1`、`libhbmem.so.1`、`libhbrt_bayes_aarch64.so`、`libalog.so.1` 和 libc/libm/libstdc++；`libhbrt`、`libhbmem`、`libcnn_intf`、`libalog` 只依赖 libc/libm。最高符号版本 `GLIBCXX_3.4.29`，Debian 13 可直接加载。
+
+运行时需要的设备节点：`libcnn_intf` 打开 `/dev/bpu`、`/dev/bpu_core%d`；`libhbmem` 打开 `/dev/ion`；`libdnn` 读取 `/sys/devices/system/bpu/bpu0/devfreq/`。`libhbrt` 中的 `libkeros.so`、`libplatform_hbm.so` 字符串在官方镜像里没有对应文件，是无效的 dlopen 回退路径。
+
+`/app/cdev_demo/bpu` 示例链接 `-lspcdev -lopencv_world`，属于 spdev 摄像头闭包，不是纯 BPU 示例，不纳入。
+
+#### 内核侧：`bpu_hw_io_x5.ko` 兼容性
+
+`bpu_hw_io_x5` 是 `x5-hobot-drivers` 仓库中的闭源对象，本仓库此前没有加载它，原因是 GitHub 上那份 `bpu_hw_io_x5.o_shipped`（2025-01-08）编译时的 `struct bpu_core` 为 1272 字节，而当前内核为 1360 字节。
+
+对官方镜像中已编译的 `extra/bpu_hw_io_x5.ko` 做了三项检查，结论是可以直接用于本仓库内核：
+
+1. 官方内核提交 `6e685bd2a` 与本仓库 `x5-kernel` HEAD 之间，`drivers/soc/hobot/bpu/`、`include/soc/hobot/`、`include/uapi/hobot/`、`drivers/staging/android/ion/` 无任何差异。
+2. 该模块的 28 个未定义符号（`bpu_hw_io_register`、`bpu_core_power_on`、`bpu_pac_raise_irq` 等）全部能在本仓库内核构建的 `Module.symvers` 和 `bpu_framework.ko`、`bpu_cores.ko` 导出符号中解析。
+3. vermagic 均为 `6.1.83 SMP preempt mod_unload aarch64`，两边都没有 `__versions` 节（未开启 `CONFIG_MODVERSIONS`）；内核配置中 `CONFIG_HOBOT_BPU=y`、`CONFIG_BPU=m`、`CONFIG_BPU_CORE=m`、`CONFIG_ION_HOBOT=y` 与官方一致。
+
+因此本仓库的做法是把官方 `bpu_hw_io_x5.ko` 作为厂商预编译模块放进 `KERNEL_OUT/modules/lib/modules/<kver>/extra/`，由 `make kernel` 通过 `VENDOR_MODULE_DIR` 注入并校验 vermagic，而不是从 `x5-hobot-drivers` 编译。
+
+### 2.3 Python（需要 CPython 3.10）
+
+| 位置 | 包 |
+|---|---|
+| `/usr/lib/hobot_spdev/*.whl`（官方要求手动 pip 安装） | `hbm_runtime-3.0.9`、`hobot_dnn-3.0.9`、`hobot_vio-3.0.9`、`scipy-1.10.1-cp310` |
+| `/usr/local/lib/python3.10/dist-packages`（镜像中已安装） | 上述三个 hobot 包，加 `Hobot.GPIO`、`spidev`、`i2cdev`、numpy 1.26.4、opencv-python 4.11.0.86、matplotlib、pillow、protobuf 3.20.1、websockets、gevent |
+
+`hbm_runtime` 的 wheel 标记为 `py3-none-any`，但内含绑定 CPython 3.10 ABI 的 `HB_HBMRuntime.so`；`hobot_dnn` 的 `libdnnpy.so` 还链接 `libpython3.10.so.1.0`。Debian 13 的 Python 3.13 不能加载，需要 Ubuntu 22.04 容器或独立的 CPython 3.10 解释器。`hobot_dnn`、`hobot_vio` 依赖整个 `libhbspdev` 闭包（见 2.5），不在移植范围内。
+
+### 2.4 `hobot-multimedia` 3.0.5（185 个库，必须拆开）
+
+一个包里混合了两类库，不能整体安装：
+
+- 多媒体与内存：`libhbmem`、`libalog`、`libcnn_intf`、`libcjson`、`libboardinfo`、`libcam`、`libvpf`、`libgdcbin`、`libmultimedia`、`libffmedia`、`libhbplayer`、`libpowerctl`、`libsecure_storage`、`libota_common`、`libupdate`、`cam-service`
+- Vivante GPU 用户态（与 etnaviv/Mesa 冲突）：`libGAL`、`libEGL`、`libGLESv2`、`libGLES_CL/CM`、`libgbm`、`libgbm_viv`、`libdrm_vivante`、`libOpenCL`、`libSPIRV_viv`、`libvulkan`、`libVDK`、`libVSC`、`libGLSLC`、`libCLC`、`libNano2D`、`libNano2Dutil`
+
+配套的 `hobot-multimedia-dev` 头文件全是 Vivante EGL/GLES/OpenCL/Vulkan/`gc_hal_*`，不移植。
+
+### 2.5 摄像头与 spdev（需要先补 camsys 内核）
+
+| 包 | 内容 |
+|---|---|
+| `hobot-camera` 3.1.1 | 50 种 sensor 库、25 个 `libcameric_*` ISP 库、`libevent` 2.1、`/usr/hobot/lib/sensor/*_tuning.json`、Apical ISP 调优 web 工具 |
+| `hobot-spdev` 3.0.9 | `libhbspdev.so`、`libspcdev.so`、`libsrcampy.so`、`libdnnpy.so`、`libpostprocess.so`、`sp_*.h` |
+| `hobot-multimedia-samples` 3.1.1 | `/app/multimedia_samples`（codec、isp、vin、vse、gdc、osd、pipeline 示例，1349 个文件） |
+
+`libhbspdev`、`libspcdev`、`libsrcampy` 的 DT_NEEDED 同时包含 `libNano2D`、`libEGL`、`libX11`、`libavcodec.so.58`、`libpython3.10.so.1.0`、`libmultimedia`、`libcam`、`libvpf`，与开源 GPU 路线冲突，整体不移植。
+
+### 2.6 外设与工具（按需）
+
+| 包 | 内容 | 判断 |
+|---|---|---|
+| `hobot-utils` 3.0.7 | 12 个 `hrut_*`（boardid、socuid、ddr、ps、resetreason、bpuprofile 等）、`logcat`、tinyalsa 四件套、`perf`、`devmem`、USB gadget 脚本、`hb_pms` | `hrut_*`、`logcat` 只依赖 libalog，可单独移植 |
+| `hobot-io` 3.1.4、`hobot-io-samples` 3.0.2 | `Hobot.GPIO`、`hb_gpioinfo`、`hb_dtb_tool`、`srpi-config`、`/app/40pin_samples` | GPIO 库和示例可用；`srpi-config` 会改 DTB 和启动项，不移植 |
+| `hobot-audio-config` 3.0.3 | WM8960、ES7210+ES8156 音频 HAT dtbo、`hobot-audio.service` | dtbo 可直接复用 |
+| `hobot-display` 3.0.5 | 9 种 Waveshare DSI 面板 dtbo | 可直接复用 |
+| `hobot-wifi` 3.0.4 | BCM/RTL8723D/AIC8800 固件、`rtwpriv`、蓝牙脚本、systemd 服务 | 固件已通过 `VENDOR_FW_DIR` 移植 |
+| `hobot-configs` 3.1.4 | 首启、resizefs、automount、CPU/LED/挂起、netplan、X11 Vivante xorg、x11vnc、lightdm、sudoers、udev 规则 | 整体不移植；仅借鉴 `90-noroot.rules`、`99-hobot-group-management.rules` 中 `bpu*`、`ion` 的权限规则 |
+
+### 2.7 TROS（容器路线）
+
+54 个 `tros-humble-*` 包全部是 `jammy` 版本，依赖 `/opt/ros/humble` 和 Python 3.10：
+
+- 基础：`tros-humble`、`base`、`websocket`、`hobot-shm`、`img-msgs`、`hbm-img-msgs`、`ai-msgs`、`audio-msg`
+- 相机：`mipi-cam`、`hobot-usb-cam`、`hobot-rtsp-client`、`hobot-zed-cam`、`hobot-image-publisher`
+- 编码：`hobot-codec`
+- AI 节点：`dnn-node`、`dnn-node-example/sample`、`dnn-benchmark-example`、`mono2d-body/trash`、`mono3d-indoor`、`face-age/landmarks`、`hand-gesture/lmk`、`gesture-control`、`hobot-mot`、`hobot-dosod`、`hobot-yolo-world`、`hobot-llamacpp`、`parking-perception/search`、`reid`、`hobot-falldown`、`body-tracking`、`hobot-stereonet`、`dstereo-occnet`、`elevation-net`、`clip-*`
+- 工具：`hobot-cv`、`hobot-vio`、`hobot-hdmi`、`hobot-visualization`、`imu-sensor`、`audio-control`、`hobot-audio`、`audio-tracking`、`tros-lowpass-filter`、`tros-perception-fusion`
+
+不混装进 Debian 13；需要时放 Ubuntu 22.04 容器。
+
+## 3. 移植时必须避开的坑
+
+1. 官方 `ld.so.conf.d/hobot-meltimedia.conf` 把 `/usr/hobot/lib` 加入全局库搜索路径。照搬会让 Vivante 的 `libEGL`、`libGLESv2`、`libgbm`、`libvulkan` 覆盖 Mesa。挑出的库必须放在独立路径。
+2. `hobot-multimedia` 是单包，需要的库只能从镜像中按文件提取。
+3. `hobot-dnn` 自带 `libopencv_world.so.3.4.5`，不要和系统 OpenCV 混放。
+4. 所有官方 Python 扩展都是 CPython 3.10 ABI。
+5. 官方 `.ko` 与本仓库内核的兼容性以 2.2 节三项检查为准；`x5-hobot-drivers` 公开仓库里的 `.o_shipped` 不能用于当前内核。
+
+## 4. 移植分级
+
+| 级别 | 内容 | 状态 |
+|---|---|---|
+| 第一级 | BPU 运行时闭包、`hrt_model_exec`、头文件、基础模型、`bpu_hw_io_x5.ko` | 已移植：`packages/hobot-bpu/`、`stages/25-bpu/`、`VENDOR_MODULE_DIR` |
+| 第二级 | 独立 CPython 3.10 + `hbm_runtime`、`Hobot.GPIO` + 40-pin 示例、`hrut_*` 工具 | 按需 |
+| 第三级 | 补编 camsys 内核后移植 `hobot-camera`、`libcam/libvpf`、tuning | 按需 |
+| 不移植 | galcore 与 Vivante 用户态、`hobot_vpu` + `libmultimedia` 编解码、spdev、`hobot-multimedia-samples`、`hobot-configs`、`srpi-config`、TROS 整体 | — |
+
+第一级的设计：
+
+- `packages/hobot-bpu/build.sh` 只读 loop 挂载 `VENDOR_RDK_IMAGE` 指向的官方镜像，校验其中 `hobot-dnn` 版本等于 `HOBOT_DNN_VERSION`，把 2.2 节列出的文件提取到 `HOBOT_BPU_ROOT`（`/usr/local/lib`、`/usr/local/bin`、`/usr/local/include/dnn`、`/opt/hobot/model/x5/basic`），并写入每个文件的 SHA-256 清单。
+- `stages/25-bpu` 把该目录的 `usr/`、`etc/`、`opt/` rsync 进根文件系统并刷新 `ld.so.cache`；`etc/udev/rules.d/60-hobot-bpu.rules` 放开 `/dev/bpu*`、`/dev/ion` 的权限。
+- `bpu_hw_io_x5.ko` 属于内核产物：`make kernel` 把 `VENDOR_MODULE_DIR` 下的 `.ko` 装进 `extra/`，逐个校验 vermagic 与本仓库内核一致。
+- `boards/rdk-x5/overlay/etc/modules-load.d/rdk-x5.conf` 在开机时加载 `bpu_hw_io_x5`。
+
+### 板上实测（2026-12-28）
+
+RDK X5（`board_id` 302，Debian 13 desktop rootfs，经 netboot NFS 启动），内核 `6.1.83` 由本仓库 `x5-kernel` `ff284f290` 构建：
+
+- `make netboot-sync` 把带 `extra/bpu_hw_io_x5.ko` 的模块树同步进 NFS rootfs，`modules.dep` 生成 `extra/bpu_hw_io_x5.ko: bpu_cores.ko bpu_framework.ko`。
+- 运行中 `modprobe bpu_hw_io_x5` 成功，`dmesg` 出现 `bpu-core: hw-io: git commit: 42566cb`，`/sys/class/devfreq/3a000000.bpu` 出现，频率 996 MHz；内核因 `Proprietary` 模块 tainted，属预期。
+- `make deploy-bpu` 通过 ssh 部署后，`hrt_model_exec 1.24.5` 报告 `BPU Platform Version(1.3.6)! soc info(x5)`、`HBRT 3.15.55.0`、`DNN Runtime 1.24.5`。
+- `resnet18_224x224_nv12.bin`：加载到 DDR 约 335–406 ms；单帧推理 3.3–3.4 ms；200 帧 `perf` 平均 3.55 ms、约 280 FPS（单线程）。
+- 重启后 `bpu_hw_io_x5` 由 `modules-load.d` 自动加载，`/dev/bpu`、`/dev/bpu_core0`、`/dev/ion` 权限为 `0666`，普通用户 `sunrise` 不加 `sudo` 即可完成 `model_info`、`infer`、`perf`；greetd 与 wayvnc 正常启动，无回归。

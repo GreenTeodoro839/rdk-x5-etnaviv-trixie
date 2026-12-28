@@ -20,7 +20,10 @@ HOBOT_DRIVERS_SRC="${HOBOT_DRIVERS_SRC:-$CACHE_DIR/sources/x5-hobot-drivers}"
 KERNEL_BUILD="${KERNEL_BUILD:-$WORK_DIR/kernel}"
 KERNEL_OUT="${KERNEL_OUT:-$OUT_DIR/kernel}"
 MESA_ROOT="${MESA_ROOT:-$OUT_DIR/mesa-$MESA_VERSION}"
+HOBOT_BPU_ROOT="${HOBOT_BPU_ROOT:-$OUT_DIR/hobot-bpu-$HOBOT_DNN_VERSION}"
 VENDOR_FW_DIR="${VENDOR_FW_DIR:-}"
+VENDOR_RDK_IMAGE="${VENDOR_RDK_IMAGE:-}"
+VENDOR_MODULE_DIR="${VENDOR_MODULE_DIR:-}"
 
 if [ -z "${STAGES:-}" ] && [ -f "$REPO_ROOT/configs/profiles/$PROFILE.mk" ]; then
     STAGES="$(sed -n 's/^STAGES[[:space:]]*:=[[:space:]]*//p' "$REPO_ROOT/configs/profiles/$PROFILE.mk")"
@@ -73,6 +76,10 @@ printf '  KERNEL_OUT         = %s (Image: %s, BUILD_MANIFEST.txt: %s)\n' "$KERNE
 printf '  MESA_ROOT          = %s (libgallium-%s.so: %s)\n' "$MESA_ROOT" "$MESA_VERSION" \
     "$([ -f "$MESA_ROOT/usr/local/lib/aarch64-linux-gnu/libgallium-$MESA_VERSION.so" ] && echo present || echo missing)"
 printf '  VENDOR_FW_DIR      = %s\n' "${VENDOR_FW_DIR:-(unset)}"
+printf '  VENDOR_RDK_IMAGE   = %s\n' "${VENDOR_RDK_IMAGE:-(unset)}"
+printf '  VENDOR_MODULE_DIR  = %s\n' "${VENDOR_MODULE_DIR:-(unset)}"
+printf '  HOBOT_BPU_ROOT     = %s (libdnn.so: %s)\n' "$HOBOT_BPU_ROOT" \
+    "$([ -f "$HOBOT_BPU_ROOT/usr/local/lib/libdnn.so" ] && echo present || echo missing)"
 
 if [ "$missing" -gt 0 ]; then
     die "$missing required host tool(s) missing"

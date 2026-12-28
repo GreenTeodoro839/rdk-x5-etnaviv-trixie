@@ -16,8 +16,13 @@ VENDOR_FW_DIR ?=
 KERNEL_BUILD ?= $(WORK_DIR)/kernel
 KERNEL_OUT ?= $(OUT_DIR)/kernel
 MESA_ROOT ?= $(OUT_DIR)/mesa-$(MESA_VERSION)
+HOBOT_BPU_ROOT ?= $(OUT_DIR)/hobot-bpu-$(HOBOT_DNN_VERSION)
 ROOTFS ?= $(WORK_DIR)/$(PROFILE)/rootfs
 IMG ?= $(OUT_DIR)/images/$(BOARD)-$(DEBIAN_SUITE)-$(PROFILE).img
+
+# Host-side vendor inputs (gitignored blobs extracted from the official RDK X5 image).
+VENDOR_RDK_IMAGE ?=
+VENDOR_MODULE_DIR ?=
 
 MIRROR ?= https://deb.debian.org/debian
 SEC_MIRROR ?= https://deb.debian.org/debian-security

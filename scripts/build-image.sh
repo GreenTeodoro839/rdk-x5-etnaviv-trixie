@@ -36,6 +36,7 @@ ROOTFS_META="$ROOTFS/etc/rdk-x5-rootfs.json"
 actual_board="$(json_get "$ROOTFS_META" board)" || die "invalid rootfs metadata: $ROOTFS_META"
 actual_profile="$(json_get "$ROOTFS_META" profile)" || die "invalid rootfs metadata: $ROOTFS_META"
 actual_mesa_version="$(json_get "$ROOTFS_META" mesa_version)" || die "invalid rootfs metadata: $ROOTFS_META"
+actual_hobot_dnn_version="$(json_get "$ROOTFS_META" hobot_dnn_version)" || die "invalid rootfs metadata: $ROOTFS_META"
 bootstrap_sha256="$(json_get "$ROOTFS_META" bootstrap_sha256)" || die "invalid rootfs metadata: $ROOTFS_META"
 [ "$actual_board" = "$BOARD" ] \
     || die "rootfs board mismatch: expected '$BOARD', got '$actual_board'"
@@ -43,6 +44,8 @@ bootstrap_sha256="$(json_get "$ROOTFS_META" bootstrap_sha256)" || die "invalid r
     || die "rootfs profile mismatch: expected '$PROFILE', got '$actual_profile'"
 [ "$actual_mesa_version" = "$MESA_VERSION" ] \
     || die "rootfs Mesa version mismatch: expected '$MESA_VERSION', got '$actual_mesa_version'"
+[ "$actual_hobot_dnn_version" = "$HOBOT_DNN_VERSION" ] \
+    || die "rootfs Hobot DNN version mismatch: expected '$HOBOT_DNN_VERSION', got '$actual_hobot_dnn_version'"
 
 mapfile -t KVER_DIRS < <(find "$KERNEL_OUT/modules/lib/modules" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort)
 [ "${#KVER_DIRS[@]}" -ge 1 ] || die "no kernel modules directory under $KERNEL_OUT/modules/lib/modules"

@@ -15,12 +15,13 @@ ROOTFS_BUILT_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 python3 - "$ROOTFS/etc/rdk-x5-rootfs.json" \
     "$BOARD" "$PROFILE" "${STAGES:-}" "$DEBIAN_SUITE" "$TARGET_ARCH" \
     "${MESA_VERSION:-}" "${BOARD_HOSTNAME:-}" "${BOARD_USER:-}" \
-    "${BOARD_TIMEZONE:-Asia/Shanghai}" "$BOOTSTRAP_SHA256" "$ROOTFS_BUILT_UTC" <<'EOF_PY'
+    "${BOARD_TIMEZONE:-Asia/Shanghai}" "$BOOTSTRAP_SHA256" "$ROOTFS_BUILT_UTC" \
+    "${HOBOT_DNN_VERSION:-}" <<'EOF_PY'
 import json
 import sys
 
 (path, board, profile, stages, suite, arch, mesa_version, hostname,
- user, timezone, bootstrap_sha256, built_utc) = sys.argv[1:]
+ user, timezone, bootstrap_sha256, built_utc, hobot_dnn_version) = sys.argv[1:]
 data = {
     "board": board,
     "profile": profile,
@@ -28,6 +29,7 @@ data = {
     "debian_suite": suite,
     "target_arch": arch,
     "mesa_version": mesa_version,
+    "hobot_dnn_version": hobot_dnn_version,
     "board_hostname": hostname,
     "board_user": user,
     "board_timezone": timezone,

@@ -24,18 +24,20 @@
 .
 ├── Makefile                     # 统一构建/部署/打包/校验入口（通过 PROFILE 选择镜像形态）
 ├── configs/
-│   ├── versions.env             # 唯一上游版本来源（DEBIAN_SUITE、TARGET_ARCH、MESA_VERSION、WAYLAND_PROTOCOLS_VERSION）
+│   ├── versions.env             # 唯一上游版本来源（DEBIAN_SUITE、TARGET_ARCH、MESA_VERSION、WAYLAND_PROTOCOLS_VERSION、HOBOT_DNN_VERSION）
 │   ├── common.mk                # 引入 versions.env 与 local.mk，定义仓库内默认路径与默认参数
 │   └── profiles/                # minimal.mk / kiosk.mk / desktop.mk（定义 STAGES 列表）
 ├── boards/rdk-x5/               # 板级 board.mk（BOARD_HOSTNAME/BOARD_USER 等）、boot.cmd 与板级 overlay/（fstab/模块/固件扩容服务等）
 ├── packages/                    # 自定义编译产物配方（绝不内联在 stage 脚本里直接调编译器）
 │   ├── mesa/                    # Dockerfile + patches/ + overlay/（00-rdk-mesa.conf、10_rdk_mesa.json）+ 内容哈希 build.sh
+│   ├── hobot-bpu/               # 从官方镜像只读提取闭源 BPU 运行时（libdnn 闭包、hrt_model_exec、头文件、模型）+ overlay/（udev 规则）
 │   ├── rdk-rpcc-about/          # RDK X5 原生 rpcc About 插件（Makefile 交叉编译 + 防路径泄漏校验）
 │   └── rdk-wayvnc-compat/       # 空虚拟包 rdk-wayvnc-no-raspi-config（满足 RPi wayvnc 依赖）
 ├── stages/                      # Rootfs 阶段：overlay/（或 templates/）+ packages.list + services.list + pre/post-install.sh + verify.sh
 │   ├── 00-bootstrap/            # 生成/复用缓存 debootstrap tarball 与 .meta.json，全新解包 rootfs
 │   ├── 10-base/                 # Debian 源、基础系统包、按 BOARD_HOSTNAME/BOARD_USER 生成 hostname/hosts/sudoers/密码
 │   ├── 20-hardware/             # 板级 overlay、boot.scr、固件、growpart 扩容服务
+│   ├── 25-bpu/                  # 经哈希校验的 Hobot BPU 运行时 overlay（lib/工具/头文件/模型 + udev 规则）
 │   ├── 30-graphics/             # Mesa backports、seatd、Chromium、Wayland 工具与经哈希校验的 Mesa overlay
 │   ├── 40-kiosk/                # Weston + Cage（kiosk profile 专用）
 │   ├── 50-desktop/              # labwc 0.20.2 + RPi Wayland 桌面 + wayvnc 0.10.x + 模板渲染的 greetd（desktop 专用）
@@ -58,6 +60,7 @@
 版本常量唯一来源是 `configs/versions.env`（由 `configs/common.mk` 在 `local.mk` 之前 `include`，并由脚本中的 `load_versions` 读取）；默认构建目录均在仓库内（`work/`、`cache/`、`out/`）。如需放到独立磁盘，复制 `local.mk.example` 为 `local.mk` 并修改路径（`local.mk` 已被 `.gitignore` 忽略）。
 
 - **Mesa 内容哈希缓存**：`make mesa` 由 `packages/mesa/build.sh` 计算 `MESA_VERSION`、`WAYLAND_PROTOCOLS_VERSION`、`MESA_TARBALL_URL` 及 `Dockerfile`/`aarch64-cross.ini`/`build.sh`/`patches/`/`overlay/` 全部相对路径与 SHA-256 的摘要；只有 `.mesa-build.sha256` 与当前摘要一致且 `libgallium-${MESA_VERSION}.so`、`libGLX_mesa.so.0` 存在时才跳过编译。重建前会清理旧 `usr/`、`etc/` 与旧戳记，构建后原子写入戳记；`make mesa-rebuild` 强制重编。`30-graphics` 安装前会用 `build.sh --print-hash` 严格校验戳记，只同步 `usr`/`etc`（不会把 `.mesa-build.sha256` 带进 rootfs），`30-graphics/verify.sh` 校验 `packages/mesa/overlay`（含 `00-rdk-mesa.conf`、`10_rdk_mesa.json`）。
+- **BPU 运行时提取缓存**：`make bpu` 由 `packages/hobot-bpu/build.sh` 以只读 loop 挂载 `VENDOR_RDK_IMAGE` 指向的官方镜像，校验其中 `hobot-dnn` 版本等于 `HOBOT_DNN_VERSION` 后只提取纯推理闭包（见下文“BPU”一节）；`.hobot-bpu-build.sha256` 记录 `HOBOT_DNN_VERSION` 与 `build.sh`/`overlay/` 的摘要，`25-bpu` 安装前用 `--print-hash` 严格校验，只同步 `usr`/`etc`/`opt`。`bpu_hw_io_x5.ko` 不在包里，而是由 `make kernel` 从 `VENDOR_MODULE_DIR` 装进 `KERNEL_OUT`（逐个校验 vermagic），详见 `docs/research/official-suite-inventory.md`。
 - **主机名、用户与密码**：`/etc/hostname`、`/etc/hosts`（含 tab 分隔的 `127.0.1.1` 条目）、`/etc/sudoers.d/10-${BOARD_USER}`（`0440`）均由 `BOARD_HOSTNAME`/`BOARD_USER` 动态生成；greetd 从 `stages/50-desktop/templates/greetd.config.toml` 替换 `@BOARD_USER@` 渲染到 `/etc/greetd/config.toml` 并在 `verify.sh` 中比对。`make rootfs` 不会回显或向 `sudo` 命令行传 `BOARD_PASSWORD=...`：若指定 `BOARD_PASSWORD_FILE` 则直接传给脚本，否则把 `BOARD_PASSWORD` 写入临时 `0600` 文件并用 `trap` 清理。独立直接运行脚本时，无 `BOARD_PASSWORD_FILE` 才回退到 `BOARD_PASSWORD`（默认 `sunrise`）。
 - **Bootstrap 缓存元数据**：`00-bootstrap` 维护 `cache/bootstrap/${DEBIAN_SUITE}-${TARGET_ARCH}.meta.json`（suite、arch、`minbase` variant、mirror、`created_utc`、`tar_sha256` 及干净 rootfs 的包版本字典）。执行 `make rootfs REFRESH_BOOTSTRAP=1` 可强制重建 tarball 与元数据；已有 tarball 缺元数据时会从解包后的干净 rootfs 补齐。
 - **纯 JSON 元数据与严格镜像校验**：`90-finalize` 用 `python3` 生成 `/etc/rdk-x5-rootfs.json`（记录 `board`、`profile`、`stages` 数组、`mesa_version`、`board_hostname`、`board_user`、`bootstrap_sha256` 等），全流程绝不 `source` rootfs/镜像里的文件。`make image` 打包前用 `json_get` 校验 `board`/`profile`/`mesa_version` 与当前参数一致，并在 manifest 中写入 `image_bootstrap_sha256`；`make verify` 显式传入期望的 `BOARD`、`PROFILE`、`STAGES`、`MESA_VERSION`、`BOARD_HOSTNAME`、`BOARD_USER` 等，由 `verify-image.sh` 用 `json_get` 严格比对一致后才按仓库期望的 `STAGES` 逐阶段执行 `verify.sh`（例如 `make PROFILE=desktop IMG=kiosk.img verify` 会立即报不匹配）。
@@ -69,12 +72,13 @@ make doctor
 # 查看两个仓库（x5-kernel 与本仓库）的 git 状态与最新内核构建清单
 make status
 
-# 一键全量构建：kernel -> (mesa) -> rootfs -> image -> verify（按所选 profile 自动裁剪）
+# 一键全量构建：kernel -> (bpu) -> (mesa) -> rootfs -> image -> verify（按所选 profile 自动裁剪）
 make all
 
 # 或分步执行（默认 PROFILE=desktop）：
 make kernel [RECONFIG=1]
 make mesa
+make bpu
 make rootfs
 # 可选：BOARD_PASSWORD_FILE=/path/to/0600-file 指定密码文件；REFRESH_BOOTSTRAP=1 重建干净 minbase 缓存
 # make rootfs BOARD_PASSWORD_FILE=/path/to/pwfile REFRESH_BOOTSTRAP=1
@@ -93,6 +97,7 @@ make release
 make deploy-kernel TARGET=sunrise@192.168.0.100
 make deploy-module MODULE=kernel/drivers/gpu/drm/etnaviv/etnaviv.ko TARGET=sunrise@192.168.0.100
 make deploy-mesa TARGET=sunrise@192.168.0.100
+make deploy-bpu TARGET=sunrise@192.168.0.100   # 库、工具、头文件、udev 规则（不含模型）
 make deploy-tools TARGET=sunrise@192.168.0.100
 
 # 清理：clean 仅删 WORK_DIR；distclean 删 WORK_DIR 和 OUT_DIR（保留 CACHE_DIR）
@@ -102,7 +107,33 @@ make distclean
 
 > - 内核源码默认位于 `$(CACHE_DIR)/sources/x5-kernel`，请在执行 `make kernel` 前将 `x5-kernel` 克隆到该路径（或在 `local.mk` 中指向已有内核仓库）。
 > - `VENDOR_FW_DIR`（板载 Wi-Fi/BT 固件目录）可在 `local.mk` 中指定；未提供时自动跳过。
+> - `VENDOR_RDK_IMAGE`（官方 RDK X5 Ubuntu 镜像路径）与 `VENDOR_MODULE_DIR`（从官方镜像提取的预编译 `.ko` 目录）在 `local.mk` 中指定；BPU 已进入所有 profile，未设置 `VENDOR_RDK_IMAGE` 时 `make bpu` 会明确报错。
 > - `make image` 会在镜像旁生成 `.sha256`、`.manifest.txt`、`.packages.txt` sidecar 文件，并在 rootfs 内嵌入 `/etc/rdk-x5-build-manifest.txt`。
+
+## BPU（所有 profile 默认包含）
+
+官方镜像里的 BPU 相关内容是闭源二进制，本仓库只移植纯推理链路，且不把官方 `/usr/hobot/lib` 整体带进来（它混有与 etnaviv/Mesa 冲突的 Vivante `libEGL`/`libGLESv2`/`libgbm`/`libNano2D`）：
+
+| 内容 | 镜像内路径 | 来源 |
+| --- | --- | --- |
+| `bpu_framework.ko`、`bpu_cores.ko` | `/lib/modules/6.1.83/kernel/drivers/soc/hobot/bpu/` | 本仓库内核源码编译 |
+| `bpu_hw_io_x5.ko` | `/lib/modules/6.1.83/extra/` | 官方镜像预编译模块，经 `VENDOR_MODULE_DIR` 由 `make kernel` 注入并校验 vermagic |
+| `libdnn.so`、`libhbrt_bayes_aarch64.so`、`libcnn_intf.so.1`、`libhbmem.so.1`、`libalog.so.1` | `/usr/local/lib/` | `VENDOR_RDK_IMAGE` 提取（`make bpu`） |
+| `hrt_model_exec`、`hrt_bin_dump` | `/usr/local/bin/` | 同上 |
+| `hb_dnn.h` 等头文件 | `/usr/local/include/dnn/` | 同上 |
+| 33 个 `.bin` 量化模型 | `/opt/hobot/model/x5/basic/` | 同上 |
+
+开机时 `bpu_hw_io_x5` 由 `modules-load.d` 加载并自动带上 BPU framework，`/dev/bpu*`、`/dev/ion` 对所有用户开放。板上验证：
+
+```bash
+ls -l /dev/bpu* /dev/ion
+lsmod | grep bpu
+hrt_model_exec model_info --model_file /opt/hobot/model/x5/basic/resnet18_224x224_nv12.bin
+hrt_model_exec infer --model_file /opt/hobot/model/x5/basic/resnet18_224x224_nv12.bin \
+    --input_file_path <NV12 文件> --input_format yuv420_nv12 --model_input_height 224 --model_input_width 224
+```
+
+C/C++ 开发只需 `#include <dnn/hb_dnn.h>` 并链接 `-ldnn`（`/usr/local/include`、`/usr/local/lib` 在工具链默认搜索路径中）。官方 `hobot_dnn`/`hbm_runtime` Python 扩展绑定 CPython 3.10，Debian 13 的 Python 3.13 不能加载，需要时使用 Ubuntu 22.04 容器或独立 CPython 3.10 解释器。
 
 ## 网络启动（Docker TFTP + NFS rootfs，免刷 SD 卡）
 
@@ -174,5 +205,6 @@ sudo systemctl restart wayvnc
 - [桌面栈设计与 APT pin 细节](docs/desktop.md)
 - [开源 GPU / 显示栈排查与修复说明](docs/hardware/etnaviv-x5.md)
 - [RDK 官方生态兼容性审计](docs/research/rdk-ecosystem-compatibility.md)
+- [官方套件组成清单与移植分级](docs/research/official-suite-inventory.md)
 - [看门狗硬复位进 BootROM 根因审计](docs/research/hard-reset-bootrom-audit.md)
 - [GC8000L TS / MMUv2 现场取证报告](docs/research/gc8000l-forensic-report.md)

@@ -1,0 +1,4 @@
+# BPU cores and the Hobot ION heap are opened by every user on a dev board,
+# matching the official RDK image (90-noroot.rules / 99-hobot-group-management.rules).
+KERNEL=="bpu*", MODE="0666"
+KERNEL=="ion", MODE="0666"

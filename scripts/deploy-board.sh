@@ -10,6 +10,7 @@ load_versions
 
 KERNEL_OUT="${KERNEL_OUT:-$REPO_ROOT/out/kernel}"
 MESA_ROOT="${MESA_ROOT:-$REPO_ROOT/out/mesa-$MESA_VERSION}"
+HOBOT_BPU_ROOT="${HOBOT_BPU_ROOT:-$REPO_ROOT/out/hobot-bpu-$HOBOT_DNN_VERSION}"
 SSH_OPTS=(-o StrictHostKeyChecking=no)
 
 MODE=""
@@ -20,10 +21,11 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --kernel) MODE="kernel"; shift ;;
         --mesa)   MODE="mesa"; shift ;;
+        --bpu)    MODE="bpu"; shift ;;
         --tools)  MODE="tools"; shift ;;
         --module) MODE="module"; MODULE_REL="${2:-}"; shift 2 ;;
         -h|--help)
-            echo "Usage: $0 (--kernel|--mesa|--tools|--module <relpath>) <user@host>"
+            echo "Usage: $0 (--kernel|--mesa|--bpu|--tools|--module <relpath>) <user@host>"
             exit 0
             ;;
         *)
@@ -32,7 +34,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-[ -n "$MODE" ] || die "specify --kernel, --mesa, --tools, or --module <relpath>"
+[ -n "$MODE" ] || die "specify --kernel, --mesa, --bpu, --tools, or --module <relpath>"
 [ -n "$TARGET_HOST" ] || die "specify target <user@host>"
 
 run_ssh() {
@@ -113,6 +115,24 @@ case "$MODE" in
             rm -f /tmp/rdk-mesa-deploy.tar.gz
             sudo ldconfig
             sha256sum '/$GALLIUM_REL'
+            sync
+        "
+        ;;
+    bpu)
+        [ -f "$HOBOT_BPU_ROOT/usr/local/lib/libdnn.so" ] \
+            || die "BPU runtime overlay missing: $HOBOT_BPU_ROOT (run 'make bpu' first)"
+        log "Deploying Hobot BPU runtime $HOBOT_DNN_VERSION overlay from $HOBOT_BPU_ROOT -> $TARGET_HOST (libraries, tools, headers, udev rule; models are not copied)"
+        TMP_TAR="$(mktemp /tmp/rdk-bpu-deploy.XXXXXX.tar.gz)"
+        trap 'rm -f "$TMP_TAR"' EXIT
+        BPU_TAR_ITEMS=(usr etc)
+        tar --owner=0 --group=0 -czf "$TMP_TAR" -C "$HOBOT_BPU_ROOT" "${BPU_TAR_ITEMS[@]}"
+        run_scp "$TMP_TAR" "${TARGET_HOST}:/tmp/rdk-bpu-deploy.tar.gz"
+        run_ssh "set -euo pipefail
+            sudo tar --no-same-owner -xzf /tmp/rdk-bpu-deploy.tar.gz -C /
+            rm -f /tmp/rdk-bpu-deploy.tar.gz
+            sudo ldconfig
+            sudo udevadm control --reload 2>/dev/null || true
+            sha256sum /usr/local/lib/libdnn.so
             sync
         "
         ;;

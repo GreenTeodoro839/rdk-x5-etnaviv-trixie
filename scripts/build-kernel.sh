@@ -17,6 +17,7 @@ KERNEL_SRC="${KERNEL_SRC:-$CACHE_DIR/sources/x5-kernel}"
 KERNEL_BUILD="${KERNEL_BUILD:-$WORK_DIR/kernel}"
 KERNEL_OUT="${KERNEL_OUT:-$OUT_DIR/kernel}"
 HOBOT_DRIVERS_SRC="${HOBOT_DRIVERS_SRC:-$CACHE_DIR/sources/x5-hobot-drivers}"
+VENDOR_MODULE_DIR="${VENDOR_MODULE_DIR:-}"
 KERNEL_DEFCONFIG="${KERNEL_DEFCONFIG:-hobot_x5_rdk_ubuntu_defconfig}"
 KERNEL_FRAGMENT="${KERNEL_FRAGMENT:-rdk_x5_etnaviv.fragment}"
 PRIMARY_DTB="${PRIMARY_DTB:-x5-rdk-v1p0.dtb}"
@@ -104,6 +105,25 @@ elif [ -d "$HOBOT_DRIVERS_SRC/bpu-hw_io" ]; then
         EXTRA_CFLAGS="-I$HOBOT_DRIVERS_SRC/bpu-hw_io -I$KERNEL_SRC/drivers/soc/hobot/bpu -I$KERNEL_SRC/drivers/iommu" \
         INSTALL_MOD_PATH="$KERNEL_OUT/modules" INSTALL_MOD_STRIP=1 \
         modules modules_install >/dev/null
+fi
+
+# Prebuilt vendor modules (e.g. the closed-source bpu_hw_io_x5.ko from the official
+# image). They are only usable with the exact kernel just built, so check vermagic
+# against an in-tree module instead of trusting the directory contents.
+if [ -n "$VENDOR_MODULE_DIR" ] && [ -d "$VENDOR_MODULE_DIR" ]; then
+    REFERENCE_KO="$(find "$MOD_DIR/kernel" -name '*.ko' -type f -print -quit)"
+    [ -n "$REFERENCE_KO" ] || die "no in-tree module found to read vermagic from"
+    EXPECTED_VERMAGIC="$(sed -n 's/^vermagic=//p' <<<"$(strings "$REFERENCE_KO")")"
+    [ -n "$EXPECTED_VERMAGIC" ] || die "cannot read vermagic from $REFERENCE_KO"
+    mkdir -p "$MOD_DIR/extra"
+    for ko in "$VENDOR_MODULE_DIR"/*.ko; do
+        [ -f "$ko" ] || die "no *.ko in VENDOR_MODULE_DIR: $VENDOR_MODULE_DIR"
+        VERMAGIC="$(sed -n 's/^vermagic=//p' <<<"$(strings "$ko")")"
+        [ "$VERMAGIC" = "$EXPECTED_VERMAGIC" ] \
+            || die "vendor module $(basename "$ko") vermagic '$VERMAGIC' != kernel '$EXPECTED_VERMAGIC'"
+        install -m 0644 "$ko" "$MOD_DIR/extra/"
+        log "Installed vendor module: extra/$(basename "$ko")"
+    done
 fi
 
 depmod -b "$KERNEL_OUT/modules" -a "$KREL"

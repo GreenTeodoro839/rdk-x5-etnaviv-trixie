@@ -12,14 +12,14 @@ load_versions() {
     [ -f "$versions_file" ] || die "versions file not found: $versions_file"
     while IFS='=' read -r key value || [ -n "$key" ]; do
         case "$key" in
-            DEBIAN_SUITE|TARGET_ARCH|MESA_VERSION|WAYLAND_PROTOCOLS_VERSION)
+            DEBIAN_SUITE|TARGET_ARCH|MESA_VERSION|WAYLAND_PROTOCOLS_VERSION|HOBOT_DNN_VERSION)
                 if [ -z "${!key:-}" ]; then
                     printf -v "$key" '%s' "$value"
                 fi
                 ;;
         esac
     done < "$versions_file"
-    export DEBIAN_SUITE TARGET_ARCH MESA_VERSION WAYLAND_PROTOCOLS_VERSION
+    export DEBIAN_SUITE TARGET_ARCH MESA_VERSION WAYLAND_PROTOCOLS_VERSION HOBOT_DNN_VERSION
 }
 
 json_get() {

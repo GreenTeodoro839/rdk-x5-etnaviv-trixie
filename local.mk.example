@@ -15,3 +15,9 @@ HOBOT_DRIVERS_SRC := /mnt/rdk-build/src/x5-hobot-drivers
 
 # Optional vendor Wi-Fi/BT firmware directory:
 # VENDOR_FW_DIR := /mnt/rdk-build/board-ref/firmware
+
+# BPU runtime: official RDK X5 Ubuntu image the closed-source runtime is extracted
+# from (packages/hobot-bpu/build.sh), and prebuilt vendor kernel modules (vermagic
+# must match the kernel built from KERNEL_SRC) installed into KERNEL_OUT .../extra/.
+# VENDOR_RDK_IMAGE  := /mnt/rdk-build/rdk-x5-ubuntu22-preinstalled-desktop-3.5.0-arm64.img
+# VENDOR_MODULE_DIR := /mnt/rdk-build/board-ref/kernel-modules

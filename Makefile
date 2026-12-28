@@ -16,9 +16,11 @@ include configs/profiles/$(PROFILE).mk
 MESA_ENV := REPO_ROOT="$(REPO_ROOT)" MESA_VERSION="$(MESA_VERSION)" \
 	WAYLAND_PROTOCOLS_VERSION="$(WAYLAND_PROTOCOLS_VERSION)" \
 	MESA_TARBALL_URL="$(MESA_TARBALL_URL)" CACHE_DIR="$(CACHE_DIR)"
+BPU_ENV := REPO_ROOT="$(REPO_ROOT)" HOBOT_DNN_VERSION="$(HOBOT_DNN_VERSION)" \
+	VENDOR_RDK_IMAGE="$(VENDOR_RDK_IMAGE)" HOBOT_BPU_ROOT="$(HOBOT_BPU_ROOT)"
 
-.PHONY: help doctor status kernel mesa mesa-rebuild rootfs image verify all release \
-	deploy-kernel deploy-module deploy-mesa deploy-tools \
+.PHONY: help doctor status kernel mesa mesa-rebuild bpu bpu-rebuild rootfs image verify all release \
+	deploy-kernel deploy-module deploy-mesa deploy-bpu deploy-tools \
 	netboot netboot-up netboot-sync netboot-install-sd netboot-restore-sd netboot-status netboot-down clean distclean
 
 help:
@@ -30,6 +32,8 @@ help:
 	  '  make kernel [RECONFIG=1]             Build & export kernel Image, DTBs, modules + manifest' \
 	  '  make mesa                            Cross-build Mesa $(MESA_VERSION) overlay (content-hash cached)' \
 	  '  make mesa-rebuild                    Force a fresh Mesa overlay build' \
+	  '  make bpu                             Extract the Hobot BPU runtime from VENDOR_RDK_IMAGE into an overlay (hash cached)' \
+	  '  make bpu-rebuild                     Force a fresh BPU runtime extraction' \
 	  '  make rootfs                          Build rootfs for the selected profile from clean bootstrap' \
 	  '  make image                           Pack sparse MBR SD card image + sidecar manifests' \
 	  '  make verify                          Read-only loop-mount verification of image stages' \
@@ -38,6 +42,7 @@ help:
 	  '  make deploy-kernel TARGET=u@ip       Deploy kernel Image/DTBs/modules to a live board' \
 	  '  make deploy-module MODULE=... TARGET=u@ip  Deploy a single .ko module to a live board' \
 	  '  make deploy-mesa TARGET=u@ip         Deploy Mesa overlay to a live board' \
+	  '  make deploy-bpu TARGET=u@ip          Deploy BPU runtime overlay to a live board' \
 	  '  make deploy-tools TARGET=u@ip        Deploy hardware verification tools to a live board' \
 	  '  make netboot                         Sync artifacts + start Docker TFTP/NFS server (netboot-up)' \
 	  '  make netboot-sync                    Fast sync Image/DTB/modules + boot.scr (no container restart)' \
@@ -48,7 +53,7 @@ help:
 	  '  make distclean                       Remove WORK_DIR and OUT_DIR (keeps CACHE_DIR)' \
 	  '' \
 	  'Profiles (make PROFILE=<name>):' \
-	  '  PROFILE=minimal   bootstrap + base + hardware + finalize (pure Debian CLI)' \
+	  '  PROFILE=minimal   bootstrap + base + hardware + bpu + finalize (pure Debian CLI)' \
 	  '  PROFILE=kiosk     minimal + graphics (Mesa/Wayland/Weston/Cage/Chromium)' \
 	  '  PROFILE=desktop   graphics + labwc/RPi Wayland shell + wayvnc + greetd (default)' \
 	  '' \
@@ -60,6 +65,8 @@ doctor:
 	KERNEL_SRC="$(KERNEL_SRC)" HOBOT_DRIVERS_SRC="$(HOBOT_DRIVERS_SRC)" \
 	KERNEL_BUILD="$(KERNEL_BUILD)" KERNEL_OUT="$(KERNEL_OUT)" \
 	MESA_ROOT="$(MESA_ROOT)" MESA_VERSION="$(MESA_VERSION)" \
+	HOBOT_BPU_ROOT="$(HOBOT_BPU_ROOT)" HOBOT_DNN_VERSION="$(HOBOT_DNN_VERSION)" \
+	VENDOR_RDK_IMAGE="$(VENDOR_RDK_IMAGE)" VENDOR_MODULE_DIR="$(VENDOR_MODULE_DIR)" \
 	VENDOR_FW_DIR="$(VENDOR_FW_DIR)" \
 	./scripts/doctor.sh
 
@@ -81,6 +88,7 @@ kernel:
 	KERNEL_DEFCONFIG="$(KERNEL_DEFCONFIG)" KERNEL_FRAGMENT="$(KERNEL_FRAGMENT)" \
 	PRIMARY_DTB="$(PRIMARY_DTB)" CROSS_COMPILE="$(CROSS_COMPILE)" \
 	RECONFIG="$(RECONFIG)" REQUIRE_CLEAN="$(REQUIRE_CLEAN)" \
+	VENDOR_MODULE_DIR="$(VENDOR_MODULE_DIR)" \
 	./scripts/build-kernel.sh
 
 mesa:
@@ -88,6 +96,12 @@ mesa:
 
 mesa-rebuild:
 	$(MESA_ENV) FORCE_REBUILD=1 ./packages/mesa/build.sh "$(MESA_ROOT)"
+
+bpu:
+	sudo $(BPU_ENV) ./packages/hobot-bpu/build.sh "$(HOBOT_BPU_ROOT)"
+
+bpu-rebuild:
+	sudo $(BPU_ENV) FORCE_REBUILD=1 ./packages/hobot-bpu/build.sh "$(HOBOT_BPU_ROOT)"
 
 rootfs:
 	@mkdir -p "$(WORK_DIR)" "$(CACHE_DIR)" "$(OUT_DIR)"
@@ -108,6 +122,7 @@ rootfs:
 	MIRROR="$(MIRROR)" SEC_MIRROR="$(SEC_MIRROR)" \
 	MESA_VERSION="$(MESA_VERSION)" WAYLAND_PROTOCOLS_VERSION="$(WAYLAND_PROTOCOLS_VERSION)" \
 	MESA_TARBALL_URL="$(MESA_TARBALL_URL)" MESA_ROOT="$(MESA_ROOT)" \
+	HOBOT_DNN_VERSION="$(HOBOT_DNN_VERSION)" HOBOT_BPU_ROOT="$(HOBOT_BPU_ROOT)" \
 	REFRESH_BOOTSTRAP="$(REFRESH_BOOTSTRAP)" \
 	VENDOR_FW_DIR="$(VENDOR_FW_DIR)" \
 	CROSS_CC="$(CROSS_CC)" \
@@ -127,12 +142,14 @@ verify:
 	STAGES="$(STAGES)" DEBIAN_SUITE="$(DEBIAN_SUITE)" TARGET_ARCH="$(TARGET_ARCH)" \
 	MESA_VERSION="$(MESA_VERSION)" BOARD_HOSTNAME="$(BOARD_HOSTNAME)" \
 	BOARD_USER="$(BOARD_USER)" BOARD_TIMEZONE="$(BOARD_TIMEZONE)" \
+	HOBOT_DNN_VERSION="$(HOBOT_DNN_VERSION)" \
 	PRIMARY_DTB="$(PRIMARY_DTB)" \
 	KERNEL_OUT="$(KERNEL_OUT)" \
 	./scripts/verify-image.sh "$(IMG)" "$(KERNEL_OUT)"
 
 all:
 	$(MAKE) kernel
+	$(if $(filter 25-bpu,$(STAGES)),$(MAKE) bpu)
 	$(if $(filter 30-graphics,$(STAGES)),$(MAKE) mesa)
 	$(MAKE) rootfs
 	$(MAKE) image
@@ -157,6 +174,11 @@ deploy-mesa:
 	@test -n "$(TARGET)" || { echo "ERROR: set TARGET=sunrise@<ip>" >&2; exit 1; }
 	MESA_ROOT="$(MESA_ROOT)" MESA_VERSION="$(MESA_VERSION)" \
 	./scripts/deploy-board.sh --mesa "$(TARGET)"
+
+deploy-bpu:
+	@test -n "$(TARGET)" || { echo "ERROR: set TARGET=sunrise@<ip>" >&2; exit 1; }
+	HOBOT_BPU_ROOT="$(HOBOT_BPU_ROOT)" HOBOT_DNN_VERSION="$(HOBOT_DNN_VERSION)" \
+	./scripts/deploy-board.sh --bpu "$(TARGET)"
 
 deploy-tools:
 	@test -n "$(TARGET)" || { echo "ERROR: set TARGET=sunrise@<ip>" >&2; exit 1; }
