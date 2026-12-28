@@ -78,7 +78,7 @@
 | `/usr/lib/hobot_spdev/*.whl`（官方要求手动 pip 安装） | `hbm_runtime-3.0.9`、`hobot_dnn-3.0.9`、`hobot_vio-3.0.9`、`scipy-1.10.1-cp310` |
 | `/usr/local/lib/python3.10/dist-packages`（镜像中已安装） | 上述三个 hobot 包，加 `Hobot.GPIO`、`spidev`、`i2cdev`、numpy 1.26.4、opencv-python 4.11.0.86、matplotlib、pillow、protobuf 3.20.1、websockets、gevent |
 
-`hbm_runtime` 的 wheel 标记为 `py3-none-any`，但内含绑定 CPython 3.10 ABI 的 `HB_HBMRuntime.so`；`hobot_dnn` 的 `libdnnpy.so` 还链接 `libpython3.10.so.1.0`。Debian 13 的 Python 3.13 不能加载，需要 Ubuntu 22.04 容器或独立的 CPython 3.10 解释器。`hobot_dnn`、`hobot_vio` 依赖整个 `libhbspdev` 闭包（见 2.5），不在移植范围内。
+`hbm_runtime` 的 wheel 标记为 `py3-none-any`，但内含绑定 CPython 3.10 ABI 的 `HB_HBMRuntime.so`（DT_NEEDED 只有 `libdnn.so`、libstdc++、libgcc、libc，不链接 `libpython`）；`hobot_dnn` 的 `libdnnpy.so` 还链接 `libpython3.10.so.1.0`。Debian 13 的 Python 3.13 不能加载。本仓库的做法是内置独立的 CPython 3.10（python-build-standalone `3.10.22+20261009`，最后一个仍发布 3.10 的版本），并把官方 wheel 与 numpy/opencv-python/scipy 预装到 `/opt/hobot/bpu/venv`。`hobot_dnn`、`hobot_vio` 依赖整个 `libhbspdev` 闭包（见 2.5），不在移植范围内。
 
 ### 2.4 `hobot-multimedia` 3.0.5（185 个库，必须拆开）
 
@@ -135,7 +135,8 @@
 | 级别 | 内容 | 状态 |
 |---|---|---|
 | 第一级 | BPU 运行时闭包、`hrt_model_exec`、头文件、基础模型、`bpu_hw_io_x5.ko` | 已移植：`packages/hobot-bpu/`、`stages/25-bpu/`、`VENDOR_MODULE_DIR` |
-| 第二级 | 独立 CPython 3.10 + `hbm_runtime`、`Hobot.GPIO` + 40-pin 示例、`hrut_*` 工具 | 按需 |
+| 第二级 | 独立 CPython 3.10 + `hbm_runtime` + numpy/opencv/scipy、`hrut_bpuprofile` | 已移植：`packages/python310/`、`25-bpu` 的 venv 步骤 |
+| 第二级 | `Hobot.GPIO` + 40-pin 示例、其余 `hrut_*` 工具 | 按需 |
 | 第三级 | 补编 camsys 内核后移植 `hobot-camera`、`libcam/libvpf`、tuning | 按需 |
 | 不移植 | galcore 与 Vivante 用户态、`hobot_vpu` + `libmultimedia` 编解码、spdev、`hobot-multimedia-samples`、`hobot-configs`、`srpi-config`、TROS 整体 | — |
 
@@ -145,6 +146,7 @@
 - `stages/25-bpu` 把该目录的 `usr/`、`etc/`、`opt/` rsync 进根文件系统并刷新 `ld.so.cache`；`etc/udev/rules.d/60-hobot-bpu.rules` 放开 `/dev/bpu*`、`/dev/ion` 的权限。
 - `bpu_hw_io_x5.ko` 属于内核产物：`make kernel` 把 `VENDOR_MODULE_DIR` 下的 `.ko` 装进 `extra/`，逐个校验 vermagic 与本仓库内核一致。
 - `boards/rdk-x5/overlay/etc/modules-load.d/rdk-x5.conf` 在开机时加载 `bpu_hw_io_x5`。
+- `packages/python310/build.sh` 下载并校验独立的 CPython 3.10 到 `PYTHON310_ROOT/opt/python310`；`25-bpu` 把它装进 `/opt/python310`，并在 chroot 中运行 `packages/hobot-bpu/overlay/usr/local/share/hobot-bpu/venv-setup.sh` 创建 `/opt/hobot/bpu/venv`，安装官方 `hbm_runtime` wheel 和 `requirements.txt` 中的 numpy/opencv-python/scipy。
 
 ### 板上实测（2026-12-28）
 
@@ -165,3 +167,27 @@ RDK X5（`board_id` 302，Debian 13 desktop rootfs，经 netboot NFS 启动）�
 | `yolov8_640x640_nv12.bin` | 100 帧平均 12.1 ms，约 82 FPS |
 
 注意该版本 `hrt_model_exec` 的 `--core_id` 有效值为 0 和 1（帮助文本中"2 for core 1"已过时，传 2 报 `bpuCoreId is invalid`）。整体替换 NFS rootfs 会让板子生成新的 SSH host key，需要 `ssh-keygen -R` 清理旧条目。
+
+Python 与 `hrut_bpuprofile` 实测（同一块板）：
+
+- `/opt/python310/bin/python3` 为 Python 3.10.22；`/opt/hobot/bpu/venv` 中 `hbm_runtime 3.0.9`、`numpy 1.26.4`、`opencv-python 4.11.0`、`scipy 1.15.3` 均可导入，`HB_HBMRuntime.version` 为 `1.24.5_(3.15.55 HBRT)`。
+- 用 `HB_HBMRuntime("resnet18_224x224_nv12.bin")` 加载、`(1, 336, 224, 1)` uint8 NV12 输入 `run()` 100 次：3.30 ms/次，约 303 FPS；输出 `(1, 1000, 1, 1)` float32。
+- `hrut_bpuprofile -b 0 -t` 列出各 FC 耗时（约 2.3 ms），`-r N` 给出 BPU 占用率：空闲 0%，ResNet18 连续推理时 31%–60%。
+- 代价：`/opt/python310` 约 141 MB，venv 约 327 MB。
+
+## 5. 自己转模型（OpenExplorer 工具链）
+
+工具链不在板子上，是 x86 主机的 Docker 镜像。实测（2026-12-28）：
+
+- 版本对应关系：官方文档"算法工具链 V1.2.8"明确对应 RDK X5 系统软件 3.5.0；容器内 `hbdk runtime version: 3.15.55.0` 与板上 HBRT 一致。来源：<https://developer.d-robotics.cc/rdk_x_doc/Advanced_development/toolchain_development/rdk_x5/oe_toolchain_v1_2_8>，手册 <https://developer.d-robotics.cc/oe_x5_doc/cn/index.html>。
+- 获取方式：镜像与示例包都不在 Docker Hub/GitHub，而是 OSS 上的 tar 包。`docker_openexplorer_ubuntu_20_x5_cpu_v1.2.8.tar.gz`（1.69 GiB 下载，加载后 10.8 GB，tag `openexplorer/ai_toolchain_ubuntu_20_x5_cpu:v1.2.8-py310`，含 `hb_mapper 1.24.3`、`hbdk 3.49.15`、Python 3.10）；GPU 版 11 GB，转模型不需要。示例包 `D-Robotics_x5_open_explorer_v1.2.8-py310_20240926.tar.gz`（2.03 GB，实际是 xz，用 `tar -xJf`）。
+- 转换流程（`horizon_model_convert_sample/03_classification/03_resnet18/mapper`）：`00_init.sh` 经 FTP 下载 caffe 模型 → `01_check.sh` 检查（卷积全部落到 BPU，Softmax/Reshape 在 CPU）→ `02_preprocess.sh` 生成 100 张 float32 BGR 标定数据 → `03_build.sh` 即 `hb_mapper makertbin`，约 24 s。yaml 要点：`march: bayes-e`、`input_type_rt: nv12`、`input_type_train: bgr`、`input_layout_train: NCHW`、`calibration_type: kl`、`compile_mode: latency`、`optimize_level: O3`。
+- 板上结果：`model_info` 显示 `model builder version = 1.24.3`，**没有**自带模型那种 3.15.47 与 3.15.55 不一致的告警；`perf` 3.41 ms（291 FPS），自带模型 3.19 ms；用示例 `zebra_cls.jpg` 转 NV12 推理，板上与工具链模拟器都给出 class 340 zebra（0.994 / 0.990），第二名都是 292 tiger。
+
+首次转模型的注意事项：
+
+1. 版本要配对：OE 1.2.8 对应 OS 3.5.0。自带模型是 1.23.5 编译的，用匹配工具链重转可以消除告警。
+2. 容器要以 root 运行，否则 `torch` 不在 `PYTHONPATH`；`/open_explorer` 默认为空，要把示例包的 `samples/` 挂到 `/open_explorer/samples`（`01_common`、`data` 是符号链接，挂子目录会断）。容器需要能访问互联网（FTP 下载模型）。
+3. 标定数据用约 100 张有代表性的图，预处理必须和训练一致，保存为 float32 二进制；mean/scale 写在 yaml 里。
+4. X5 用 `march: bayes-e`（不是 `bernoulli2`），NV12 输入尺寸必须为偶数，`input_layout_rt` 对 nv12 留空，`core_num` 只支持 1，追求性能用 `O3`。板端输入是 Y 平面 + 交错 UV 的 H×W×1.5 字节。
+5. 产物与日志保存在构建机 `/mnt/rdk-build/scratch/model-convert/`（不入库）。

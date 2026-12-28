@@ -11,6 +11,8 @@ load_versions
 KERNEL_OUT="${KERNEL_OUT:-$REPO_ROOT/out/kernel}"
 MESA_ROOT="${MESA_ROOT:-$REPO_ROOT/out/mesa-$MESA_VERSION}"
 HOBOT_BPU_ROOT="${HOBOT_BPU_ROOT:-$REPO_ROOT/out/hobot-bpu-$HOBOT_DNN_VERSION}"
+PYTHON310_ROOT="${PYTHON310_ROOT:-$REPO_ROOT/out/python-$PYTHON310_VERSION-$PYTHON310_RELEASE}"
+PYPI_INDEX_URL="${PYPI_INDEX_URL:-https://pypi.org/simple}"
 SSH_OPTS=(-o StrictHostKeyChecking=no)
 
 MODE=""
@@ -121,17 +123,21 @@ case "$MODE" in
     bpu)
         [ -f "$HOBOT_BPU_ROOT/usr/local/lib/libdnn.so" ] \
             || die "BPU runtime overlay missing: $HOBOT_BPU_ROOT (run 'make bpu' first)"
-        log "Deploying Hobot BPU runtime $HOBOT_DNN_VERSION overlay from $HOBOT_BPU_ROOT -> $TARGET_HOST (libraries, tools, headers, udev rule; models are not copied)"
+        log "Deploying Hobot BPU runtime $HOBOT_DNN_VERSION overlay from $HOBOT_BPU_ROOT -> $TARGET_HOST (libraries, tools, headers, udev rule, Python venv; models are not copied)"
         TMP_TAR="$(mktemp /tmp/rdk-bpu-deploy.XXXXXX.tar.gz)"
         trap 'rm -f "$TMP_TAR"' EXIT
-        BPU_TAR_ITEMS=(usr etc)
-        tar --owner=0 --group=0 -czf "$TMP_TAR" -C "$HOBOT_BPU_ROOT" "${BPU_TAR_ITEMS[@]}"
+        BPU_TAR_ARGS=(-C "$HOBOT_BPU_ROOT" usr etc)
+        if [ -x "$PYTHON310_ROOT/opt/python310/bin/python3.10" ]; then
+            BPU_TAR_ARGS+=(-C "$PYTHON310_ROOT" opt)
+        fi
+        tar --owner=0 --group=0 -czf "$TMP_TAR" "${BPU_TAR_ARGS[@]}"
         run_scp "$TMP_TAR" "${TARGET_HOST}:/tmp/rdk-bpu-deploy.tar.gz"
         run_ssh "set -euo pipefail
             sudo tar --no-same-owner -xzf /tmp/rdk-bpu-deploy.tar.gz -C /
             rm -f /tmp/rdk-bpu-deploy.tar.gz
             sudo ldconfig
             sudo udevadm control --reload 2>/dev/null || true
+            sudo env PIP_INDEX_URL='$PYPI_INDEX_URL' bash /usr/local/share/hobot-bpu/venv-setup.sh
             sha256sum /usr/local/lib/libdnn.so
             sync
         "

@@ -18,8 +18,10 @@ MESA_ENV := REPO_ROOT="$(REPO_ROOT)" MESA_VERSION="$(MESA_VERSION)" \
 	MESA_TARBALL_URL="$(MESA_TARBALL_URL)" CACHE_DIR="$(CACHE_DIR)"
 BPU_ENV := REPO_ROOT="$(REPO_ROOT)" HOBOT_DNN_VERSION="$(HOBOT_DNN_VERSION)" \
 	VENDOR_RDK_IMAGE="$(VENDOR_RDK_IMAGE)" HOBOT_BPU_ROOT="$(HOBOT_BPU_ROOT)"
+PYTHON310_ENV := REPO_ROOT="$(REPO_ROOT)" PYTHON310_VERSION="$(PYTHON310_VERSION)" \
+	PYTHON310_RELEASE="$(PYTHON310_RELEASE)" CACHE_DIR="$(CACHE_DIR)"
 
-.PHONY: help doctor status kernel mesa mesa-rebuild bpu bpu-rebuild rootfs image verify all release \
+.PHONY: help doctor status kernel mesa mesa-rebuild python310 bpu bpu-rebuild rootfs image verify all release \
 	deploy-kernel deploy-module deploy-mesa deploy-bpu deploy-tools \
 	netboot netboot-up netboot-sync netboot-install-sd netboot-restore-sd netboot-status netboot-down clean distclean
 
@@ -32,6 +34,7 @@ help:
 	  '  make kernel [RECONFIG=1]             Build & export kernel Image, DTBs, modules + manifest' \
 	  '  make mesa                            Cross-build Mesa $(MESA_VERSION) overlay (content-hash cached)' \
 	  '  make mesa-rebuild                    Force a fresh Mesa overlay build' \
+	  '  make python310                       Stage standalone CPython $(PYTHON310_VERSION) $(PYTHON310_RELEASE) for arm64 into an overlay (hash cached)' \
 	  '  make bpu                             Extract the Hobot BPU runtime from VENDOR_RDK_IMAGE into an overlay (hash cached)' \
 	  '  make bpu-rebuild                     Force a fresh BPU runtime extraction' \
 	  '  make rootfs                          Build rootfs for the selected profile from clean bootstrap' \
@@ -66,6 +69,8 @@ doctor:
 	KERNEL_BUILD="$(KERNEL_BUILD)" KERNEL_OUT="$(KERNEL_OUT)" \
 	MESA_ROOT="$(MESA_ROOT)" MESA_VERSION="$(MESA_VERSION)" \
 	HOBOT_BPU_ROOT="$(HOBOT_BPU_ROOT)" HOBOT_DNN_VERSION="$(HOBOT_DNN_VERSION)" \
+	PYTHON310_ROOT="$(PYTHON310_ROOT)" PYTHON310_VERSION="$(PYTHON310_VERSION)" \
+	PYTHON310_RELEASE="$(PYTHON310_RELEASE)" PYPI_INDEX_URL="$(PYPI_INDEX_URL)" \
 	VENDOR_RDK_IMAGE="$(VENDOR_RDK_IMAGE)" VENDOR_MODULE_DIR="$(VENDOR_MODULE_DIR)" \
 	VENDOR_FW_DIR="$(VENDOR_FW_DIR)" \
 	./scripts/doctor.sh
@@ -97,6 +102,9 @@ mesa:
 mesa-rebuild:
 	$(MESA_ENV) FORCE_REBUILD=1 ./packages/mesa/build.sh "$(MESA_ROOT)"
 
+python310:
+	$(PYTHON310_ENV) ./packages/python310/build.sh "$(PYTHON310_ROOT)"
+
 bpu:
 	sudo $(BPU_ENV) ./packages/hobot-bpu/build.sh "$(HOBOT_BPU_ROOT)"
 
@@ -123,6 +131,8 @@ rootfs:
 	MESA_VERSION="$(MESA_VERSION)" WAYLAND_PROTOCOLS_VERSION="$(WAYLAND_PROTOCOLS_VERSION)" \
 	MESA_TARBALL_URL="$(MESA_TARBALL_URL)" MESA_ROOT="$(MESA_ROOT)" \
 	HOBOT_DNN_VERSION="$(HOBOT_DNN_VERSION)" HOBOT_BPU_ROOT="$(HOBOT_BPU_ROOT)" \
+	PYTHON310_ROOT="$(PYTHON310_ROOT)" PYTHON310_VERSION="$(PYTHON310_VERSION)" \
+	PYTHON310_RELEASE="$(PYTHON310_RELEASE)" PYPI_INDEX_URL="$(PYPI_INDEX_URL)" \
 	REFRESH_BOOTSTRAP="$(REFRESH_BOOTSTRAP)" \
 	VENDOR_FW_DIR="$(VENDOR_FW_DIR)" \
 	CROSS_CC="$(CROSS_CC)" \
@@ -149,6 +159,7 @@ verify:
 
 all:
 	$(MAKE) kernel
+	$(if $(filter 25-bpu,$(STAGES)),$(MAKE) python310)
 	$(if $(filter 25-bpu,$(STAGES)),$(MAKE) bpu)
 	$(if $(filter 30-graphics,$(STAGES)),$(MAKE) mesa)
 	$(MAKE) rootfs
@@ -178,6 +189,8 @@ deploy-mesa:
 deploy-bpu:
 	@test -n "$(TARGET)" || { echo "ERROR: set TARGET=sunrise@<ip>" >&2; exit 1; }
 	HOBOT_BPU_ROOT="$(HOBOT_BPU_ROOT)" HOBOT_DNN_VERSION="$(HOBOT_DNN_VERSION)" \
+	PYTHON310_ROOT="$(PYTHON310_ROOT)" PYTHON310_VERSION="$(PYTHON310_VERSION)" \
+	PYTHON310_RELEASE="$(PYTHON310_RELEASE)" PYPI_INDEX_URL="$(PYPI_INDEX_URL)" \
 	./scripts/deploy-board.sh --bpu "$(TARGET)"
 
 deploy-tools:

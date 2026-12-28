@@ -21,6 +21,8 @@ KERNEL_BUILD="${KERNEL_BUILD:-$WORK_DIR/kernel}"
 KERNEL_OUT="${KERNEL_OUT:-$OUT_DIR/kernel}"
 MESA_ROOT="${MESA_ROOT:-$OUT_DIR/mesa-$MESA_VERSION}"
 HOBOT_BPU_ROOT="${HOBOT_BPU_ROOT:-$OUT_DIR/hobot-bpu-$HOBOT_DNN_VERSION}"
+PYTHON310_ROOT="${PYTHON310_ROOT:-$OUT_DIR/python-$PYTHON310_VERSION-$PYTHON310_RELEASE}"
+PYPI_INDEX_URL="${PYPI_INDEX_URL:-https://pypi.org/simple}"
 VENDOR_FW_DIR="${VENDOR_FW_DIR:-}"
 VENDOR_RDK_IMAGE="${VENDOR_RDK_IMAGE:-}"
 VENDOR_MODULE_DIR="${VENDOR_MODULE_DIR:-}"
@@ -80,6 +82,9 @@ printf '  VENDOR_RDK_IMAGE   = %s\n' "${VENDOR_RDK_IMAGE:-(unset)}"
 printf '  VENDOR_MODULE_DIR  = %s\n' "${VENDOR_MODULE_DIR:-(unset)}"
 printf '  HOBOT_BPU_ROOT     = %s (libdnn.so: %s)\n' "$HOBOT_BPU_ROOT" \
     "$([ -f "$HOBOT_BPU_ROOT/usr/local/lib/libdnn.so" ] && echo present || echo missing)"
+printf '  PYTHON310_ROOT     = %s (python3.10: %s)\n' "$PYTHON310_ROOT" \
+    "$([ -x "$PYTHON310_ROOT/opt/python310/bin/python3.10" ] && echo present || echo missing)"
+printf '  PYPI_INDEX_URL     = %s\n' "$PYPI_INDEX_URL"
 
 if [ "$missing" -gt 0 ]; then
     die "$missing required host tool(s) missing"

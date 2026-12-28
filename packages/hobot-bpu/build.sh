@@ -114,9 +114,16 @@ copy_symlink usr/hobot/lib/libhbmem.so "$LIB_DIR/libhbmem.so"
 
 copy_file usr/sbin/hrt_model_exec usr/local/bin/hrt_model_exec 0755
 copy_file usr/sbin/hrt_bin_dump usr/local/bin/hrt_bin_dump 0755
+copy_file usr/bin/hrut_bpuprofile usr/local/bin/hrut_bpuprofile 0755
 install -d -m 0755 "$OUT_ROOT/usr/local/include"
 cp -a "$MNT/usr/include/dnn" "$OUT_ROOT/usr/local/include/dnn"
 chown -R root:root "$OUT_ROOT/usr/local/include/dnn"
+
+# hbm_runtime is the official Python binding for libdnn (CPython 3.10 ABI); the
+# stage installs it into a venv from this wheel together with requirements.txt.
+install -d -m 0755 "$OUT_ROOT/usr/local/share/hobot-bpu/wheels"
+copy_file usr/lib/hobot_spdev/hbm_runtime-3.0.9-py3-none-any.whl \
+    usr/local/share/hobot-bpu/wheels/hbm_runtime-3.0.9-py3-none-any.whl
 
 install -d -m 0755 "$OUT_ROOT/$MODEL_DIR"
 for model in "$MNT/$MODEL_DIR"/*.bin; do

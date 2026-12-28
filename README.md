@@ -24,20 +24,21 @@
 .
 ├── Makefile                     # 统一构建/部署/打包/校验入口（通过 PROFILE 选择镜像形态）
 ├── configs/
-│   ├── versions.env             # 唯一上游版本来源（DEBIAN_SUITE、TARGET_ARCH、MESA_VERSION、WAYLAND_PROTOCOLS_VERSION、HOBOT_DNN_VERSION）
+│   ├── versions.env             # 唯一上游版本来源（DEBIAN_SUITE、TARGET_ARCH、MESA_VERSION、WAYLAND_PROTOCOLS_VERSION、HOBOT_DNN_VERSION、PYTHON310_VERSION/RELEASE）
 │   ├── common.mk                # 引入 versions.env 与 local.mk，定义仓库内默认路径与默认参数
 │   └── profiles/                # minimal.mk / kiosk.mk / desktop.mk（定义 STAGES 列表）
 ├── boards/rdk-x5/               # 板级 board.mk（BOARD_HOSTNAME/BOARD_USER 等）、boot.cmd 与板级 overlay/（fstab/模块/固件扩容服务等）
 ├── packages/                    # 自定义编译产物配方（绝不内联在 stage 脚本里直接调编译器）
 │   ├── mesa/                    # Dockerfile + patches/ + overlay/（00-rdk-mesa.conf、10_rdk_mesa.json）+ 内容哈希 build.sh
-│   ├── hobot-bpu/               # 从官方镜像只读提取闭源 BPU 运行时（libdnn 闭包、hrt_model_exec、头文件、模型）+ overlay/（udev 规则）
+│   ├── hobot-bpu/               # 从官方镜像只读提取闭源 BPU 运行时（libdnn 闭包、hrt_model_exec、hbm_runtime wheel、头文件、模型）+ overlay/（udev 规则、venv 脚本）
+│   ├── python310/               # 独立 CPython 3.10（python-build-standalone，sha256 校验）供 hbm_runtime 使用
 │   ├── rdk-rpcc-about/          # RDK X5 原生 rpcc About 插件（Makefile 交叉编译 + 防路径泄漏校验）
 │   └── rdk-wayvnc-compat/       # 空虚拟包 rdk-wayvnc-no-raspi-config（满足 RPi wayvnc 依赖）
 ├── stages/                      # Rootfs 阶段：overlay/（或 templates/）+ packages.list + services.list + pre/post-install.sh + verify.sh
 │   ├── 00-bootstrap/            # 生成/复用缓存 debootstrap tarball 与 .meta.json，全新解包 rootfs
 │   ├── 10-base/                 # Debian 源、基础系统包、按 BOARD_HOSTNAME/BOARD_USER 生成 hostname/hosts/sudoers/密码
 │   ├── 20-hardware/             # 板级 overlay、boot.scr、固件、growpart 扩容服务
-│   ├── 25-bpu/                  # 经哈希校验的 Hobot BPU 运行时 overlay（lib/工具/头文件/模型 + udev 规则）
+│   ├── 25-bpu/                  # 经哈希校验的 Hobot BPU 运行时 overlay（lib/工具/头文件/模型 + udev 规则）与独立 Python 3.10 venv
 │   ├── 30-graphics/             # Mesa backports、seatd、Chromium、Wayland 工具与经哈希校验的 Mesa overlay
 │   ├── 40-kiosk/                # Weston + Cage（kiosk profile 专用）
 │   ├── 50-desktop/              # labwc 0.20.2 + RPi Wayland 桌面 + wayvnc 0.10.x + 模板渲染的 greetd（desktop 专用）
@@ -72,12 +73,13 @@ make doctor
 # 查看两个仓库（x5-kernel 与本仓库）的 git 状态与最新内核构建清单
 make status
 
-# 一键全量构建：kernel -> (bpu) -> (mesa) -> rootfs -> image -> verify（按所选 profile 自动裁剪）
+# 一键全量构建：kernel -> (python310 -> bpu) -> (mesa) -> rootfs -> image -> verify（按所选 profile 自动裁剪）
 make all
 
 # 或分步执行（默认 PROFILE=desktop）：
 make kernel [RECONFIG=1]
 make mesa
+make python310
 make bpu
 make rootfs
 # 可选：BOARD_PASSWORD_FILE=/path/to/0600-file 指定密码文件；REFRESH_BOOTSTRAP=1 重建干净 minbase 缓存
@@ -97,7 +99,7 @@ make release
 make deploy-kernel TARGET=sunrise@192.168.0.100
 make deploy-module MODULE=kernel/drivers/gpu/drm/etnaviv/etnaviv.ko TARGET=sunrise@192.168.0.100
 make deploy-mesa TARGET=sunrise@192.168.0.100
-make deploy-bpu TARGET=sunrise@192.168.0.100   # 库、工具、头文件、udev 规则（不含模型）
+make deploy-bpu TARGET=sunrise@192.168.0.100   # 库、工具、头文件、udev 规则、Python 3.10 + venv（不含模型，pip 需联网）
 make deploy-tools TARGET=sunrise@192.168.0.100
 
 # 清理：clean 仅删 WORK_DIR；distclean 删 WORK_DIR 和 OUT_DIR（保留 CACHE_DIR）
@@ -119,9 +121,11 @@ make distclean
 | `bpu_framework.ko`、`bpu_cores.ko` | `/lib/modules/6.1.83/kernel/drivers/soc/hobot/bpu/` | 本仓库内核源码编译 |
 | `bpu_hw_io_x5.ko` | `/lib/modules/6.1.83/extra/` | 官方镜像预编译模块，经 `VENDOR_MODULE_DIR` 由 `make kernel` 注入并校验 vermagic |
 | `libdnn.so`、`libhbrt_bayes_aarch64.so`、`libcnn_intf.so.1`、`libhbmem.so.1`、`libalog.so.1` | `/usr/local/lib/` | `VENDOR_RDK_IMAGE` 提取（`make bpu`） |
-| `hrt_model_exec`、`hrt_bin_dump` | `/usr/local/bin/` | 同上 |
+| `hrt_model_exec`、`hrt_bin_dump`、`hrut_bpuprofile` | `/usr/local/bin/` | 同上 |
 | `hb_dnn.h` 等头文件 | `/usr/local/include/dnn/` | 同上 |
 | 34 个 `.bin` 量化模型 | `/opt/hobot/model/x5/basic/` | 同上 |
+| 独立 CPython 3.10.22（python-build-standalone） | `/opt/python310/` | `make python310` 下载并校验 sha256 |
+| `hbm_runtime` 3.0.9 + numpy 1.26.4 + opencv-python 4.11.0 + scipy 1.15.3 | `/opt/hobot/bpu/venv/` | 官方 wheel 由 `make bpu` 提取，其余在镜像构建时 pip 安装到该 venv |
 
 开机时 `bpu_hw_io_x5` 由 `modules-load.d` 加载并自动带上 BPU framework，`/dev/bpu*`、`/dev/ion` 对所有用户开放。板上验证：
 
@@ -133,7 +137,16 @@ hrt_model_exec infer --model_file /opt/hobot/model/x5/basic/resnet18_224x224_nv1
     --input_file_path <NV12 文件> --input_format yuv420_nv12 --model_input_height 224 --model_input_width 224
 ```
 
-C/C++ 开发只需 `#include <dnn/hb_dnn.h>` 并链接 `-ldnn`（`/usr/local/include`、`/usr/local/lib` 在工具链默认搜索路径中）。官方 `hobot_dnn`/`hbm_runtime` Python 扩展绑定 CPython 3.10，Debian 13 的 Python 3.13 不能加载，需要时使用 Ubuntu 22.04 容器或独立 CPython 3.10 解释器。
+C/C++ 开发只需 `#include <dnn/hb_dnn.h>` 并链接 `-ldnn`（`/usr/local/include`、`/usr/local/lib` 在工具链默认搜索路径中）。性能分析用 `sudo hrut_bpuprofile -b 0 -r 1`（BPU 占用率）或 `-t`（各 FC 耗时）。
+
+官方 Python 示例依赖 `hbm_runtime`，其扩展绑定 CPython 3.10 ABI，Debian 13 的 Python 3.13 无法加载。镜像内置独立的 CPython 3.10 与预装好的 venv，直接用它运行官方 `pydev_demo` / `rdk_model_zoo` 的 Python 示例：
+
+```bash
+/opt/hobot/bpu/venv/bin/python your_sample.py --model_path /opt/hobot/model/x5/basic/resnet18_224x224_nv12.bin
+/opt/hobot/bpu/venv/bin/python -c "import hbm_runtime, numpy, cv2, scipy; print(hbm_runtime.HB_HBMRuntime.version)"
+```
+
+需要额外 Python 依赖时用 `/opt/python310/bin/python3 -m venv --system-site-packages ~/venv` 再建一个 venv，或者直接向 `/opt/hobot/bpu/venv` 里 pip 安装。镜像构建时 pip 从 `PYPI_INDEX_URL`（默认 `https://pypi.org/simple`，可在 `local.mk` 覆盖）下载，重新创建 venv 可运行 `sudo /usr/local/share/hobot-bpu/venv-setup.sh`。
 
 ## 网络启动（Docker TFTP + NFS rootfs，免刷 SD 卡）
 
